@@ -743,6 +743,17 @@ def stop_kaggle_serve(root=None):
             'suspended_clients': suspended,
         }
     session = read_json(path)
+    if session.get('runtime') == 'interactive' or session.get('account') == 'interactive':
+        _clear_session_files(root)
+        suspended = _suspend_clients_safe()
+        return {
+            'stopped': True,
+            'handle': session.get('handle', 'interactive'),
+            'account': 'interactive',
+            'session_retained': False,
+            'output': 'Cleared interactive session. Stop the Kaggle notebook session manually in the browser.',
+            'suspended_clients': suspended,
+        }
     res = call_kaggle(session['account'], ['kernels', 'delete', session['handle'], '--yes'], timeout=60)
     combined = (res.stdout + res.stderr).strip()
     already_gone = bool(re.search(r'\b404\b', combined)) or ('not found' in combined.lower())
@@ -777,7 +788,9 @@ def serve_status_info(root=None):
             'note': 'No active serving session found',
             'suspended_clients': suspended,
         }
-    st = get_status(session)
+    interactive = session.get('runtime') == 'interactive' or session.get('account') == 'interactive'
+    st = ({'status': 'INTERACTIVE_RUNNING', 'returncode': 0, 'raw': ''}
+          if interactive else get_status(session))
     live = None
     if session.get('url'):
         try:
@@ -798,6 +811,8 @@ def serve_status_info(root=None):
         and isinstance(live, dict)
         and 'error' in live
     )
+    if interactive and isinstance(live, dict) and 'error' in live:
+        dead_tunnel = True
     if kernel_gone or dead_tunnel:
         _clear_session_files(root)
         suspended = _suspend_clients_safe()
