@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import tarfile
 import tempfile
+import time
 import urllib.request
 
 from ..common import DEFAULT_SERVED_MODEL_NAME, event, sha256_file, write_json
@@ -76,7 +77,25 @@ def _download(url, path, expected_sha256, output, label):
         with os.fdopen(fd, 'wb') as dst:
             fd = -1
             with urllib.request.urlopen(req, timeout=600) as resp:
-                shutil.copyfileobj(resp, dst, length=8 * 1024 * 1024)
+                total = int(resp.headers.get('Content-Length') or 0)
+                written = 0
+                last_report = time.monotonic()
+                last_bytes = 0
+                started = last_report
+                while True:
+                    chunk = resp.read(8 * 1024 * 1024)
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+                    written += len(chunk)
+                    now = time.monotonic()
+                    if now - last_report >= 10:
+                        rate = (written - last_bytes) / max(0.001, now - last_report) / 1e6
+                        pct = (written * 100.0 / total) if total else 0.0
+                        event('download_progress', file=label, downloaded_bytes=written,
+                              total_bytes=total, percent=round(pct, 1),
+                              rate_mbps=round(rate, 1), elapsed_s=round(now - started, 1))
+                        last_report, last_bytes = now, written
         digest = sha256_file(tmp)
         if digest != expected_sha256:
             raise RuntimeError(f'{label} SHA-256 mismatch: got {digest}, expected {expected_sha256}')

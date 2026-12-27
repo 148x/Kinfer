@@ -103,7 +103,19 @@ def cuda_driver_options():
     return next(([f'-DCUDA_cuda_driver_LIBRARY={p}'] for p in candidates if Path(p).exists()), [])
 
 
+def _dir_size(path):
+    total = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += (Path(root) / name).stat().st_size
+            except OSError:
+                pass
+    return total
+
+
 def download_hf_file(repo, revision, filename, expected_size, expected_sha256, cache_dir):
+    import threading
     from huggingface_hub import hf_hub_download
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -113,6 +125,27 @@ def download_hf_file(repo, revision, filename, expected_size, expected_sha256, c
     path = None
     last_exc = None
     for attempt in range(1, 5):
+        baseline = _dir_size(cache_dir)
+        stop_progress = threading.Event()
+        started = time.monotonic()
+
+        def _report():
+            last_bytes = 0
+            last_time = started
+            while not stop_progress.wait(10):
+                now = time.monotonic()
+                downloaded = max(0, _dir_size(cache_dir) - baseline)
+                if expected_size:
+                    downloaded = min(downloaded, expected_size)
+                rate = max(0.0, (downloaded - last_bytes) / max(0.001, now - last_time) / 1e6)
+                pct = (downloaded * 100.0 / expected_size) if expected_size else 0.0
+                event('download_progress', file=filename, downloaded_bytes=downloaded,
+                      total_bytes=expected_size or 0, percent=round(pct, 1),
+                      rate_mbps=round(rate, 1), elapsed_s=round(now - started, 1))
+                last_bytes, last_time = downloaded, now
+
+        reporter = threading.Thread(target=_report, daemon=True)
+        reporter.start()
         try:
             path = Path(hf_hub_download(repo, filename, revision=revision, cache_dir=str(cache_dir)))
             break
@@ -124,6 +157,9 @@ def download_hf_file(repo, revision, filename, expected_size, expected_sha256, c
             wait_s = 15 * attempt
             event('download_retry', repo=repo, file=filename, attempt=attempt, wait_s=wait_s, error=str(exc)[:300])
             time.sleep(wait_s)
+        finally:
+            stop_progress.set()
+            reporter.join(timeout=1)
     if path is None:
         raise last_exc
     actual_size = path.stat().st_size
@@ -342,7 +378,9 @@ class BaseServer:
                   pid=self.process.pid, context=self.context_tokens)
             if self.on_started:
                 self.on_started(self.base)
-            deadline = time.monotonic() + self.startup_timeout
+            started = time.monotonic()
+            deadline = started + self.startup_timeout
+            next_report = started + 10
             headers = self.auth_headers()
             while time.monotonic() < deadline:
                 self.owned_processes.refresh()
@@ -357,6 +395,18 @@ class BaseServer:
                         return self
                 except (OSError, TimeoutError, ValueError):
                     pass
+                now = time.monotonic()
+                if now >= next_report:
+                    next_report = now + 10
+                    tail = ''
+                    try:
+                        lines = [line.strip() for line in self.log.read_text(errors='replace').replace('\r', '\n').splitlines() if line.strip()]
+                        if lines:
+                            tail = lines[-1][-180:]
+                    except OSError:
+                        pass
+                    event('server_loading', engine=self.engine,
+                          elapsed_s=round(now - started, 1), log_tail=tail)
                 time.sleep(0.5)
             tail = self.log.read_text(errors='replace')[-5000:]
             raise TimeoutError(f'{self.engine} did not become healthy within {self.startup_timeout}s:\n{tail}')

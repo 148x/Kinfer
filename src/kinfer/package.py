@@ -48,9 +48,8 @@ def package_serve(root, account, owner, slug, title, destination, preset='qualit
     from .serve import PRESETS as SERVE_PRESETS
     models = read_json(config_path('models.json', root))
     preset_model = (SERVE_PRESETS.get(preset) or {}).get('model')
-    engine = (models.get(preset_model) or {}).get('engine', 'ninfer')
-    if engine != 'ninfer':
-        use_dataset = False
+    preset_spec = models.get(preset_model) or {}
+    engine = preset_spec.get('engine', 'ninfer')
     _, encoded, digest = _zip_kinfer_source(root)
     serve_argv = [
         'kinfer.serve',
@@ -72,7 +71,10 @@ def package_serve(root, account, owner, slug, title, destination, preset='qualit
     if extra_serve_args:
         serve_argv += list(extra_serve_args)
 
-    dataset = protocol.get('serve_dataset') if use_dataset and not kernel_sources else None
+    if engine == 'ninfer':
+        dataset = protocol.get('serve_dataset') if use_dataset and not kernel_sources else None
+    else:
+        dataset = preset_spec.get('kaggle_dataset') if use_dataset and not kernel_sources else None
     if dataset:
         serve_argv.append('--dataset')
 

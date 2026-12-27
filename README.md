@@ -6,7 +6,7 @@
 
 Current release **v0.2.0**. Download the wheel or source archive from [GitHub Releases](https://github.com/Ekansh-K/Kinfer/releases/tag/v0.2.0).
 
-Kinfer is an open ML research project and hands-on application built so people can try large multimodal MoE models (`Qwen/Qwen4-35B-A3B`, with the default `quality` preset now serving `HelloHello1337/Qwen4-35B-A3B-RE-GGUF` `Q4_K_M` through the bundled `llama.cpp` runtime) themselves, see how far inference optimizations can be pushed on constrained dual NVIDIA T4 GPUs, and learn how CUDA kernel tuning, quantization, sparse attention, and speculative decoding work in practice.
+Kinfer is an open ML research project and hands-on application built so people can try large multimodal MoE models (`Qwen/Qwen4-35B-A3B`, with the default `quality` preset now serving `HelloHello1337/Qwen4-35B-A3B-RE-GGUF` `Q4_K_M` through the bundled `llama.cpp` runtime and mounting the private Kaggle dataset `akashwhat/kinfer-qwen4-35b-a3b-re-q4km/1` when available) themselves, see how far inference optimizations can be pushed on constrained dual NVIDIA T4 GPUs, and learn how CUDA kernel tuning, quantization, sparse attention, and speculative decoding work in practice.
 
 For interactive experimentation and benchmarking, it runs `Qwen/Qwen4-35B-A3B` (text + vision, 64K to 256K context) on Kaggle's dual NVIDIA T4 GPUs behind a private HTTPS endpoint supporting both the **OpenAI API** (`/v1/chat/completions`, `/v1/responses`, `/v1/models`) and the **Anthropic API** (`/v1/messages`).
 

@@ -227,6 +227,7 @@
       "sha256": "476e1d1419a31762bb6b3b6544cf7983e5098d485822f116f52edb188b03061b"
     },
     "vision_bundled": false,
+    "kaggle_dataset": "akashwhat/kinfer-qwen4-35b-a3b-re-q4km/1",
     "llama_args": [
       "--reasoning-format", "deepseek"
     ]

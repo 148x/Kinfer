@@ -496,13 +496,21 @@ def test_dataset_kernel_uses_mounted_files(tmp_path, preset):
     assert "'pip'" not in script and '--dataset' not in script
     assert 'main(kaggle=True)' in script
 
-    # The default quality preset downloads the raw GGUF without mounting the NInfer dataset.
+    # The default quality preset mounts the private Kaggle GGUF dataset.
     _, spec_q, _, _ = resolve(ROOT, preset='quality')
-    assert mounted_bundle(spec_q, dataset, False, tmp_path) is None
+    dataset_q = spec_q['kaggle_dataset']
     pkg_q = tmp_path / 'kernel-quality'
     meta_q = package_serve(ROOT, '1', 'owner', 'serve-quality', 'Serve Quality', pkg_q, preset='quality')
     script_q = (pkg_q / 'serve_kernel.py').read_text(encoding='utf-8')
-    assert meta_q['dataset_sources'] == [] and '--dataset' not in script_q
+    assert meta_q['dataset_sources'] == [dataset_q] and '--dataset' in script_q
+    owner_q, slug_q, _ = dataset_q.split('/')
+    root_q = tmp_path / 'datasets' / owner_q / slug_q
+    root_q.mkdir(parents=True)
+    spec_q['model']['size'] = 4
+    (root_q / spec_q['model']['file']).write_bytes(b'test')
+    bundle_q = mounted_bundle(spec_q, dataset_q, False, tmp_path)
+    assert bundle_q['model'] == root_q / spec_q['model']['file']
+    assert mounted_bundle(spec_q, dataset_q, False, tmp_path / 'empty') is None
 
 
 @pytest.fixture

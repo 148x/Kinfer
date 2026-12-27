@@ -171,6 +171,19 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
 
 def mounted_bundle(spec, dataset, attach, inputs=Path('/kaggle/input')):
     """Resolve only the requested dataset under legacy and owner-qualified Kaggle mounts."""
+    if spec.get('engine') == 'llamacpp':
+        owner, slug = dataset.split('/')[:2]
+        root = inputs / 'datasets' / owner / slug
+        if not root.is_dir():
+            root = inputs / slug
+        if not root.is_dir():
+            return None
+        pin = spec['model']
+        path = root / pin['file']
+        if not path.is_file() or path.stat().st_size != pin['size']:
+            raise RuntimeError(f'Missing or truncated dataset asset {path}. Retry with --no-dataset.')
+        event('dataset_mounted', dataset=dataset, model=pin['file'])
+        return {'model': path, 'engram': None, 'mmproj': None}
     if spec.get('engine') != 'ninfer' or 'engram' not in spec:
         return None
     owner, slug = dataset.split('/')[:2]
@@ -353,6 +366,7 @@ def main(*, kaggle=False):
     needs_dflash2_attach = bool(
         profile.get('spec_type') == 'dflash2' and not spec.get('dflash2_bundled') and spec.get('dflash2_source')
     )
+    dataset_ref = protocol['serve_dataset'] if engine == 'ninfer' else spec.get('kaggle_dataset')
     if args.dry_run:
         base_model = args.scratch / 'models' / spec['model']['file']
         model_path = (
@@ -364,14 +378,14 @@ def main(*, kaggle=False):
             'engram': args.scratch / 'models' / spec['engram']['file'] if 'engram' in spec else None,
             'mmproj': None,
         }
-        if args.dataset:
-            owner, slug = protocol['serve_dataset'].split('/')[:2]
+        if args.dataset and dataset_ref:
+            owner, slug = dataset_ref.split('/')[:2]
             mount = Path('/kaggle/input/datasets') / owner / slug
             model = spec['attached_model'] if needs_dflash2_attach else spec['model']
             dummy_bundle['model'] = mount / model['file']
             if 'engram' in spec:
                 dummy_bundle['engram'] = mount / spec['engram']['file']
-            if not args.binary and not args.build_sm75_fork:
+            if not args.binary and not args.build_sm75_fork and engine == 'ninfer':
                 binary = args.scratch.resolve() / 'runtime-ninfer/build/apps/ninfer-serve'
         server = create_server(engine, binary, dummy_bundle, profile, protocol, args.output)
         safe_profile = {k: ('***' if k == 'api_key' and v else v) for k, v in profile.items()}
@@ -386,8 +400,8 @@ def main(*, kaggle=False):
 
     with ExitStack() as stack:
         bundle = (
-            mounted_bundle(spec, protocol['serve_dataset'], needs_dflash2_attach)
-            if args.dataset and engine == 'ninfer' else None
+            mounted_bundle(spec, dataset_ref, needs_dflash2_attach)
+            if args.dataset and dataset_ref else None
         )
         mounted = bundle is not None
         tunnel = None
@@ -419,7 +433,7 @@ def main(*, kaggle=False):
                 )
         cache = None
         buf_fut = None
-        if mounted and kaggle and not args.binary:
+        if mounted and kaggle and not args.binary and engine == 'ninfer':
             cache = stack.enter_context(tempfile.TemporaryDirectory(prefix='kinfer-io-'))
             buf_fut = pool.submit(_buffer_mounted_model, profile, bundle['model'], cache)
         if build_fut is not None:
@@ -470,7 +484,7 @@ def main(*, kaggle=False):
                     shutil.copyfile(bundle['engram'], table)
                     bundle['engram'] = table
             check = None
-            if mounted:
+            if mounted and engine == 'ninfer':
                 model = spec['attached_model'] if needs_dflash2_attach else spec['model']
                 if args.verify_mounted or not kaggle:
                     check = pool.submit(_verify_bundle, bundle, model, spec['engram'],

@@ -118,6 +118,42 @@ def parse_tunnel_ready(log_text):
     return latest_tunnel, runtime_mode
 
 
+def parse_progress_events(log_text):
+    """Extract the latest download/loading progress event from Kaggle log text."""
+    latest = {}
+    for line in log_text.splitlines():
+        start = line.find('{')
+        if start < 0:
+            continue
+        try:
+            evt = json.loads(line[start:])
+        except Exception:
+            continue
+        if not isinstance(evt, dict):
+            continue
+        kind = evt.get('event')
+        if kind in ('download_progress', 'server_loading'):
+            latest[kind] = evt
+    return latest
+
+
+def format_progress_event(evt):
+    kind = evt.get('event')
+    if kind == 'download_progress':
+        got = float(evt.get('downloaded_bytes') or 0)
+        total = float(evt.get('total_bytes') or 0)
+        rate = float(evt.get('rate_mbps') or 0)
+        pct = float(evt.get('percent') or 0)
+        if total:
+            return f"Downloading {evt.get('file')}: {got / 1e9:.2f}/{total / 1e9:.2f} GB ({pct:.1f}%) · {rate:.0f} MB/s"
+        return f"Downloading {evt.get('file')}: {got / 1e9:.2f} GB · {rate:.0f} MB/s"
+    if kind == 'server_loading':
+        tail = str(evt.get('log_tail') or '').strip()
+        suffix = f" · {tail}" if tail else ''
+        return f"Loading {evt.get('engine')}: {float(evt.get('elapsed_s') or 0):.0f}s{suffix}"
+    return None
+
+
 def _default_session_file():
     return accounts_file_path().parent / 'session.json'
 
@@ -385,8 +421,11 @@ def launch_kaggle_serve(root=None, preset='quality', account='auto', context=655
     from .serve import PRESETS as SERVE_PRESETS
     models = read_json(config_path('models.json', root))
     preset_model = (SERVE_PRESETS.get(preset) or {}).get('model')
-    engine = (models.get(preset_model) or {}).get('engine', 'ninfer')
-    use_dataset = bool(use_dataset and use_sm75_fork and protocol.get('serve_dataset') and engine == 'ninfer')
+    preset_spec = models.get(preset_model) or {}
+    engine = preset_spec.get('engine', 'ninfer')
+    dataset_ref = (protocol.get('serve_dataset') if engine == 'ninfer'
+                   else preset_spec.get('kaggle_dataset'))
+    use_dataset = bool(use_dataset and dataset_ref and (engine != 'ninfer' or use_sm75_fork))
     kernel_sources = []
     if not use_dataset and use_sm75_fork and not build_sm75_fork and account in fork_exports:
         export_handle = fork_exports[account]
@@ -464,6 +503,7 @@ def launch_kaggle_serve(root=None, preset='quality', account='auto', context=655
                 deadline = time.monotonic() + queue_wait_seconds
                 winner = None
                 last_statuses = {}
+                last_queue_report = time.monotonic()
                 try:
                     while True:
                         wait_step = 2 if len(pushed) > 1 else 3
@@ -477,6 +517,11 @@ def launch_kaggle_serve(root=None, preset='quality', account='auto', context=655
                                 winner = item
                         if winner is not None:
                             break
+                        if progress_cb and time.monotonic() - last_queue_report >= 20:
+                            last_queue_report = time.monotonic()
+                            first_handle, (first_status, _) = next(iter(last_statuses.items()))
+                            progress_cb(f"{first_handle} is {first_status or 'QUEUED'} · waiting for GPU "
+                                        f"({int(last_queue_report - started)}s)")
                         terminal = [
                             (item['handle'], st['raw']) for item, st in zip(pushed, results)
                             if (st['status'] or '').split('.')[-1].upper() in ('COMPLETE', 'ERROR', 'CANCELLED', 'CANCELED')
@@ -532,7 +577,7 @@ def launch_kaggle_serve(root=None, preset='quality', account='auto', context=655
             'model': served_model_name,
             'qsa_top_blocks': qsa_top_blocks,
             'kernel_sources': kernel_sources,
-            'dataset': protocol['serve_dataset'] if use_dataset else None,
+            'dataset': dataset_ref if use_dataset else None,
             'api_key': session_key,
             'started_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
             'url': None,
@@ -551,6 +596,7 @@ def launch_kaggle_serve(root=None, preset='quality', account='auto', context=655
         tunnel_evt = None
         runtime_mode = None
         next_status = time.monotonic() + 20
+        seen_progress = {}
         while time.monotonic() < deadline:
             poll_start = time.monotonic()
             slice_timeout = min(20, max(5, int(deadline - time.monotonic())))
@@ -562,7 +608,16 @@ def launch_kaggle_serve(root=None, preset='quality', account='auto', context=655
                 )
             else:
                 log_res = call_kaggle(account, ['kernels', 'logs', '--follow', running_handle], timeout=slice_timeout)
-            tunnel_evt, runtime_mode = parse_tunnel_ready(log_res.stdout + '\n' + log_res.stderr)
+            log_text = log_res.stdout + '\n' + log_res.stderr
+            tunnel_evt, runtime_mode = parse_tunnel_ready(log_text)
+            if progress_cb:
+                for kind, evt in parse_progress_events(log_text).items():
+                    signature = json.dumps(evt, sort_keys=True)
+                    if seen_progress.get(kind) != signature:
+                        seen_progress[kind] = signature
+                        line = format_progress_event(evt)
+                        if line:
+                            progress_cb(line)
             if tunnel_evt:
                 break
             # Some Kaggle CLI versions exit immediately when the log stream is not ready.
@@ -574,6 +629,9 @@ def launch_kaggle_serve(root=None, preset='quality', account='auto', context=655
             if st['status'] and any(x in st['status'].upper() for x in ('COMPLETE', 'ERROR', 'CANCEL')):
                 log_res = call_kaggle(account, ['kernels', 'logs', running_handle], timeout=30)
                 raise RuntimeError(f"Serving kernel {running_handle} exited ({st['status']}):\n{(log_res.stdout + log_res.stderr)[-2500:]}")
+            if progress_cb and (st['status'] or '').upper().endswith('RUNNING'):
+                progress_cb(f"{running_handle} RUNNING · waiting for progress "
+                            f"({int(time.monotonic() - started)}s)")
         if not tunnel_evt:
             raise TimeoutError(f'Timed out after {ready_timeout_seconds}s waiting for tunnel_ready on {running_handle}')
 
