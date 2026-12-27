@@ -145,14 +145,16 @@ def download_model_bundle(spec, scratch, output):
         spec['model'].get('size'), spec['model'].get('sha256'), cache,
     )
     manifest['files']['model'] = {'path': str(model_path), 'bytes': model_bytes, 'sha256': model_sha}
-    engram_spec = spec['engram']
-    engram_repo = engram_spec.get('repo', spec['repo'])
-    engram_rev = engram_spec.get('revision', spec['revision'])
-    engram_path, engram_sha, engram_bytes = download_hf_file(
-        engram_repo, engram_rev, engram_spec['file'],
-        engram_spec.get('size'), engram_spec.get('sha256'), cache,
-    )
-    manifest['files']['engram'] = {'path': str(engram_path), 'bytes': engram_bytes, 'sha256': engram_sha}
+    engram_path = None
+    if 'engram' in spec:
+        engram_spec = spec['engram']
+        engram_repo = engram_spec.get('repo', spec['repo'])
+        engram_rev = engram_spec.get('revision', spec['revision'])
+        engram_path, engram_sha, engram_bytes = download_hf_file(
+            engram_repo, engram_rev, engram_spec['file'],
+            engram_spec.get('size'), engram_spec.get('sha256'), cache,
+        )
+        manifest['files']['engram'] = {'path': str(engram_path), 'bytes': engram_bytes, 'sha256': engram_sha}
     mmproj_path = None
     if 'mmproj' in spec:
         mm_spec = spec['mmproj']
@@ -353,7 +355,7 @@ class BaseServer:
                         self.validate_loaded_state()
                         event('server_ready', engine=self.engine, profile=self.profile['id'])
                         return self
-                except (OSError, TimeoutError):
+                except (OSError, TimeoutError, ValueError):
                     pass
                 time.sleep(0.5)
             tail = self.log.read_text(errors='replace')[-5000:]

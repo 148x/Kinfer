@@ -25,15 +25,17 @@ def test_configs_are_pinned_and_valid():
     assert protocol['context_tokens'] == 65536
     assert protocol['stretch_contexts'] == [131072, 262144]
     assert protocol['vision_required'] is True
-    assert list(protocol['runtime_pins'].keys()) == ['ninfer']
+    assert list(protocol['runtime_pins'].keys()) == ['ninfer', 'llamacpp']
     assert len(protocol['runtime_pins']['ninfer']['revision']) == 40
     assert len(protocol['runtime_pins']['ninfer']['prebuilt']['sha256']) == 64
+    assert len(protocol['runtime_pins']['llamacpp']['binary_sha256']) == 64
 
     for name, spec in models.items():
-        assert spec['engine'] == 'ninfer'
+        assert spec['engine'] in ('ninfer', 'llamacpp')
         assert len(spec['model']['sha256']) == 64
-        assert len(spec['engram']['sha256']) == 64
-        assert spec['vision_bundled'] is True
+        if spec['engine'] == 'ninfer':
+            assert len(spec['engram']['sha256']) == 64
+            assert spec['vision_bundled'] is True
         if 'dflash2_source' in spec:
             assert len(spec['dflash2_source']['weights_sha256']) == 64
 
@@ -98,18 +100,19 @@ def test_packager_builds_valid_private_phase3_bundles(tmp_path):
 
 
 def test_serve_presets_and_helpers():
-    engine, _, prof_q, _ = resolve(ROOT, preset='quality', context=65536)
-    assert engine == 'ninfer' and prof_q['kv'] == 'int8' and prof_q['tensor_split'] == '48,52'
-    assert prof_q['spec_type'] == 'dflash2' and prof_q['draft'] == 7 and prof_q['draft_min_p'] == 0.55
-    assert 'lookup_ngram' not in prof_q and prof_q['tp_prompt_partials'] == 'bf16' and prof_q['ubatch'] == 2048
-    assert prof_q['env']['NINFER_GDN_TWO_STAGE'] == '1' and prof_q['env']['NINFER_HC_DP4A'] == '1'
-    assert '--experts-per-token' in prof_q['extra_args'] and '--qsa-indexer-dtype' in prof_q['extra_args']
+    engine, spec_q, prof_q, _ = resolve(ROOT, preset='quality', context=65536)
+    assert engine == 'llamacpp' and spec_q['model']['file'] == 'Qwen4-35B-A3B-RE-Q4_K_M.gguf'
+    assert spec_q['repo'] == 'HelloHello1337/Qwen4-35B-A3B-RE-GGUF'
+    assert prof_q['kv'] == 'int8' and prof_q['tensor_split'] == '50,50'
+    assert prof_q['spec_type'] == 'none' and prof_q['draft'] == 0 and prof_q['vision'] is False
+    assert 'lookup_ngram' not in prof_q and prof_q['tp_prompt_partials'] == 'bf16' and prof_q['ubatch'] == 512
+    assert '--reasoning-format' in prof_q['llama_args']
 
     _, _, prof_q128, _ = resolve(ROOT, preset='quality', context=131072)
-    assert prof_q128['kv'] == 'rk8v4' and prof_q128['ubatch'] == 2048 and prof_q128['tensor_split'] == '44,56'
+    assert prof_q128['kv'] == 'int8' and prof_q128['ubatch'] == 512 and prof_q128['tensor_split'] == '50,50'
 
     _, _, prof_q256, _ = resolve(ROOT, preset='quality', context=262144)
-    assert prof_q256['kv'] == 'rk4v4' and prof_q256['ubatch'] == 512 and prof_q256['tensor_split'] == '44,56'
+    assert prof_q256['kv'] == 'int8' and prof_q256['ubatch'] == 512 and prof_q256['tensor_split'] == '50,50'
 
     _, spec_f, prof_f, _ = resolve(ROOT, preset='fast', context=65536, qsa_top_blocks=256)
     assert 'IQ2_S' in spec_f['model']['file']
@@ -459,7 +462,7 @@ def test_default_model_name_and_custom_client_snippets():
     assert '$env:OPENAI_MODEL="kinfer-Qwen4-35B"' in det['powershell']
 
 
-@pytest.mark.parametrize('preset', ['fast', 'quality'])
+@pytest.mark.parametrize('preset', ['fast'])
 def test_dataset_kernel_uses_mounted_files(tmp_path, preset):
     from kinfer.package import package_serve
     from kinfer.serve import mounted_bundle
@@ -473,7 +476,7 @@ def test_dataset_kernel_uses_mounted_files(tmp_path, preset):
     compile(script, 'serve_kernel.py', 'exec')
     assert meta['dataset_sources'] == [dataset] and not meta['kernel_sources']
     assert '--dataset' in script and "'pip'" not in script
-    attach = preset == 'quality'
+    attach = False
     owner, slug, _ = dataset.split('/')
     root = tmp_path / 'datasets' / owner / slug if attach else tmp_path / slug
     root.mkdir(parents=True)
@@ -492,6 +495,14 @@ def test_dataset_kernel_uses_mounted_files(tmp_path, preset):
     compile(script, 'serve_kernel.py', 'exec')
     assert "'pip'" not in script and '--dataset' not in script
     assert 'main(kaggle=True)' in script
+
+    # The default quality preset downloads the raw GGUF without mounting the NInfer dataset.
+    _, spec_q, _, _ = resolve(ROOT, preset='quality')
+    assert mounted_bundle(spec_q, dataset, False, tmp_path) is None
+    pkg_q = tmp_path / 'kernel-quality'
+    meta_q = package_serve(ROOT, '1', 'owner', 'serve-quality', 'Serve Quality', pkg_q, preset='quality')
+    script_q = (pkg_q / 'serve_kernel.py').read_text(encoding='utf-8')
+    assert meta_q['dataset_sources'] == [] and '--dataset' not in script_q
 
 
 @pytest.fixture
@@ -535,7 +546,7 @@ def test_default_queue_window_rechecks_at_deadline(queued_launch):
 def test_retry_until_running(queued_launch):
     control, calls, statuses = queued_launch
     statuses.extend(['KernelWorkerStatus.QUEUED'] * 10 + ['KernelWorkerStatus.RUNNING'])
-    session = control.launch_kaggle_serve(account='1', queue_wait_seconds=1, wait_ready=False)
+    session = control.launch_kaggle_serve(account='1', preset='fast', queue_wait_seconds=1, wait_ready=False)
     assert calls == ['push', 'delete'] * 10 + ['push']
     assert session['attempts'] == 11 and session['slug'].endswith('-r11')
     assert session['dataset'] and session['kernel_sources'] == []
@@ -664,13 +675,13 @@ def test_dataset_startup_and_cleanup(monkeypatch, tmp_path):
         def close(self):
             events.append('closed')
 
-    monkeypatch.setattr(sys, 'argv', ['kinfer', '--dataset', '--tunnel', '--preset', 'quality',
+    monkeypatch.setattr(sys, 'argv', ['kinfer', '--dataset', '--tunnel', '--preset', 'fast',
                                      '--binary', 'fake', '--output', str(tmp_path)])
     monkeypatch.setattr(serve, 'environment', lambda *a, **kw: None)
     monkeypatch.setattr(serve, 'CloudflareTunnel', Tunnel)
     monkeypatch.setattr(serve, 'create_server', lambda *a: Server())
     monkeypatch.setattr(serve, 'mounted_bundle', lambda spec, dataset, attach: {
-        'model': spec['attached_model']['sha256'], 'engram': spec['engram']['sha256']})
+        'model': spec['model']['sha256'], 'engram': spec['engram']['sha256']})
     roots = read_json(config_path('protocol.json')).get('chunk_sha256_8mib', {})
     monkeypatch.setattr(serve, '_mounted_sha256', lambda path, workers: roots[path])
     monkeypatch.setattr(serve, 'sha256_file', lambda path: path)
@@ -1039,18 +1050,20 @@ def test_v017_sm75v3_presets_and_calibrated_profile(tmp_path):
     assert '--experts-per-token' in fast_prof['extra_args']
     assert '--expert-token-alpha' in fast_prof['extra_args']
 
-    _, _, qual_64k, _ = resolve(ROOT, preset='quality', context=65536)
-    assert qual_64k['tensor_split'] == '48,52'
+    qual_engine, qual_spec, qual_64k, _ = resolve(ROOT, preset='quality', context=65536)
+    assert qual_engine == 'llamacpp'
+    assert qual_spec['repo'] == 'HelloHello1337/Qwen4-35B-A3B-RE-GGUF'
+    assert qual_64k['tensor_split'] == '50,50'
     assert qual_64k['kv'] == 'int8'
-    assert qual_64k['draft_min_p'] == 0.55
+    assert qual_64k['spec_type'] == 'none' and qual_64k['draft'] == 0
+    assert qual_64k['vision'] is False
     assert qual_64k['tp_prompt_partials'] == 'bf16'
     assert qual_64k['prefix_reuse'] is True
-    assert qual_64k['env']['NINFER_HC_DP4A'] == '1'
-    assert '--experts-per-token' in qual_64k['extra_args']
+    assert '--reasoning-format' in qual_64k['llama_args']
 
     _, _, qual_128k, _ = resolve(ROOT, preset='quality', context=131072)
-    assert qual_128k['tensor_split'] == '44,56'
-    assert qual_128k['kv'] == 'rk8v4'
+    assert qual_128k['tensor_split'] == '50,50'
+    assert qual_128k['kv'] == 'int8'
 
     jobs = read_json(config_path('jobs.json'))
     bundle = {'model': tmp_path / 'm.ninfer', 'engram': tmp_path / 'e.ninfer', 'mmproj': None}

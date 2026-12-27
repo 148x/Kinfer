@@ -30,6 +30,14 @@
         },
         "kaggle_exports": {}
       }
+    },
+    "llamacpp": {
+      "repo": "ggml-org/llama.cpp",
+      "tag": "b13733",
+      "binary_url": "https://github.com/ggml-org/llama.cpp/releases/download/b13733/llama-b13733-bin-ubuntu-cuda-12.8-x64.tar.gz",
+      "binary_sha256": "ccebdd36df9ed0b3c951e952474daa7aadeeba719cc0a0adddbddec388febb65",
+      "cudart_url": "https://github.com/ggml-org/llama.cpp/releases/download/b13733/cudart-llama-b13733-bin-ubuntu-cuda-12.8-x64.tar.gz",
+      "cudart_sha256": "8149bea5c8a85604f4eb77ff71c3afdca4bf19a788752720bf1722782467c255"
     }
   },
   "packages": {

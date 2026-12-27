@@ -51,13 +51,13 @@ PRESETS = {
         },
     },
     'quality': {
-        'model': 'UD-Q4_K_M',
-        'summary': 'UD-Q4_K_M · 114–123 tps · +4.6% higher quality than fast',
-        'qsa_top_blocks': 256,
+        'model': 'Qwen4-35B-A3B-RE Q4_K_M',
+        'summary': 'Qwen4-35B-A3B-RE Q4_K_M · llama.cpp · default',
+        'qsa_top_blocks': None,
         'context': {
-            65536: '114–123 tps · 39.1s cold / 0.11s warm TTFT',
-            131072: '86.6 tps · 121.4s TTFT on a full 128K prompt',
-            262144: '77.5 tps · 324.6s TTFT on a full 256K prompt',
+            65536: 'Qwen4-35B-A3B-RE Q4_K_M GGUF · 64K context',
+            131072: 'Qwen4-35B-A3B-RE Q4_K_M GGUF · 128K context',
+            262144: 'Qwen4-35B-A3B-RE Q4_K_M GGUF · 256K context',
         },
     },
 }
@@ -534,7 +534,7 @@ def main(argv=None):
     p_acc.add_argument('--token', help='Kaggle API token (prefer interactive prompt or KAGGLE_API_TOKEN env)')
 
     p_serve = sub.add_parser('serve', help='Launch a private Kaggle dual-T4 OpenAI API server with HTTPS tunnel')
-    p_serve.add_argument('--preset', choices=['fast', 'quality'], default='fast')
+    p_serve.add_argument('--preset', choices=['fast', 'quality'], default='quality')
     p_serve.add_argument('--account', default='auto', help='Kaggle account number or auto (highest GPU quota)')
     p_serve.add_argument('--context', type=int, default=65536)
     p_serve.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME)

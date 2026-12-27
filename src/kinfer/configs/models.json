@@ -216,5 +216,19 @@
     },
     "vision_bundled": true,
     "dflash2_bundled": true
+  },
+  "llamacpp-qwen4-re-q4km": {
+    "engine": "llamacpp",
+    "repo": "HelloHello1337/Qwen4-35B-A3B-RE-GGUF",
+    "revision": "9d18f6c9b4df7c65614e4dba48d847824ffaf344",
+    "model": {
+      "file": "Qwen4-35B-A3B-RE-Q4_K_M.gguf",
+      "size": 36078180704,
+      "sha256": "476e1d1419a31762bb6b3b6544cf7983e5098d485822f116f52edb188b03061b"
+    },
+    "vision_bundled": false,
+    "llama_args": [
+      "--reasoning-format", "deepseek"
+    ]
   }
 }

@@ -1,0 +1,182 @@
+"""llama.cpp CUDA runtime and managed dual-T4 server for raw GGUF checkpoints."""
+from .. import __version__
+import os
+from pathlib import Path
+import shutil
+import tarfile
+import tempfile
+import urllib.request
+
+from ..common import DEFAULT_SERVED_MODEL_NAME, event, sha256_file, write_json
+from .base import BaseServer
+
+
+def _extract_verified_archive(archive_file, staged_dir, label):
+    """Extract a SHA-pinned release archive, allowing only symlinks that stay inside it."""
+    staged_dir = Path(staged_dir)
+    staged_dir.mkdir(parents=True, exist_ok=True)
+    root = staged_dir.resolve()
+    with tarfile.open(archive_file, 'r:*') as archive:
+        for member in archive:
+            name = member.name
+            if not name or '\x00' in name or name.startswith(('/', '\\')):
+                raise RuntimeError(f'Unexpected archive member in {label}: {name}')
+            rel = Path(name.replace('\\', '/'))
+            if rel.is_absolute() or '..' in rel.parts:
+                raise RuntimeError(f'Unexpected archive member in {label}: {name}')
+            dest = (staged_dir / rel).resolve()
+            if dest != root and root not in dest.parents:
+                raise RuntimeError(f'Unexpected archive member in {label}: {name}')
+            if member.isdir():
+                dest.mkdir(parents=True, exist_ok=True)
+                continue
+            if member.issym():
+                link_target = Path(member.linkname)
+                resolved = (dest.parent / link_target).resolve()
+                if resolved != root and root not in resolved.parents:
+                    raise RuntimeError(f'Unsafe symlink in {label}: {name} -> {member.linkname}')
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if dest.exists() or dest.is_symlink():
+                    dest.unlink()
+                os.symlink(member.linkname, dest)
+                continue
+            if member.isfile():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                src = archive.extractfile(member)
+                if src is None:
+                    raise RuntimeError(f'Unable to extract archive member in {label}: {name}')
+                with src, dest.open('wb') as dst:
+                    shutil.copyfileobj(src, dst, length=1024 * 1024)
+                if os.name != 'nt':
+                    dest.chmod(member.mode & 0o777)
+                continue
+            if member.islnk():
+                target = Path(member.linkname.replace('\\', '/'))
+                if target.is_absolute() or '..' in target.parts:
+                    raise RuntimeError(f'Unsafe hardlink in {label}: {name} -> {member.linkname}')
+                source = (staged_dir / target).resolve()
+                if (source != root and root not in source.parents) or not source.is_file():
+                    raise RuntimeError(f'Unsafe hardlink in {label}: {name} -> {member.linkname}')
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, dest)
+                continue
+            raise RuntimeError(f'Unexpected archive member in {label}: {name}')
+
+
+def _download(url, path, expected_sha256, output, label):
+    path = Path(path)
+    if path.is_file() and sha256_file(path) == expected_sha256:
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f'{label}-', suffix='.part', dir=str(path.parent))
+    tmp = Path(tmp_name)
+    try:
+        event('llamacpp_download_start', label=label, url=url)
+        req = urllib.request.Request(url, headers={'User-Agent': f'kinfer/{__version__}'})
+        with os.fdopen(fd, 'wb') as dst:
+            fd = -1
+            with urllib.request.urlopen(req, timeout=600) as resp:
+                shutil.copyfileobj(resp, dst, length=8 * 1024 * 1024)
+        digest = sha256_file(tmp)
+        if digest != expected_sha256:
+            raise RuntimeError(f'{label} SHA-256 mismatch: got {digest}, expected {expected_sha256}')
+        tmp.replace(path)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        tmp.unlink(missing_ok=True)
+        raise
+    event('llamacpp_download_complete', label=label, bytes=path.stat().st_size)
+    return path
+
+
+def build_llamacpp(protocol, scratch, output, root=None):
+    """Download, verify, and extract the pinned llama.cpp CUDA server runtime."""
+    pin = protocol['runtime_pins']['llamacpp']
+    scratch, output = Path(scratch), Path(output)
+    install_dir = scratch / 'runtime-llamacpp'
+    extracted = install_dir / 'extracted'
+    if extracted.exists():
+        hits = sorted(extracted.rglob('llama-server'))
+        if hits:
+            return hits[0]
+    install_dir.mkdir(parents=True, exist_ok=True)
+    binary_archive = _download(
+        pin['binary_url'], install_dir / 'llama-server.tar.gz', pin['binary_sha256'], output, 'llama-server',
+    )
+    cudart_archive = _download(
+        pin['cudart_url'], install_dir / 'cudart.tar.gz', pin['cudart_sha256'], output, 'cudart',
+    )
+    staging = Path(tempfile.mkdtemp(prefix='extracted-', dir=str(install_dir)))
+    try:
+        _extract_verified_archive(binary_archive, staging, binary_archive.name)
+        _extract_verified_archive(cudart_archive, staging, cudart_archive.name)
+        if extracted.exists():
+            shutil.rmtree(extracted)
+        staging.replace(extracted)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    hits = [p for p in sorted(extracted.rglob('llama-server')) if p.is_file()]
+    if not hits:
+        raise RuntimeError('llama-server binary not found inside llama.cpp release archive')
+    binary = hits[0]
+    write_json(output / 'runtime-llamacpp.json', {
+        'source': pin, 'tag': pin.get('tag'), 'cuda_architecture': 75,
+        'binary_sha256': sha256_file(binary), 'binary': str(binary),
+    })
+    event('llamacpp_ready', tag=pin.get('tag'), binary=str(binary))
+    return binary
+
+
+class LlamaServer(BaseServer):
+    """llama-server with the GGUF model on dual T4s and the PLE table kept in host RAM."""
+
+    def __init__(self, binary, bundle, profile, protocol, output):
+        super().__init__('llamacpp', binary, bundle, profile, protocol, output)
+        host = str(profile.get('host', '127.0.0.1'))
+        port = int(profile.get('port', 8080)) or 8080
+        probe_host = '127.0.0.1' if host in ('0.0.0.0', '::', '') else host
+        self.base = f'http://{probe_host}:{port}'
+        args = [
+            str(self.binary),
+            '--model', str(bundle['model']),
+            '--alias', str(profile.get('served_model_name', DEFAULT_SERVED_MODEL_NAME)),
+            '--host', host,
+            '--port', str(port),
+            '--ctx-size', str(self.context_tokens),
+            '--parallel', '1',
+            '--gpu-layers', '99',
+            '--split-mode', str(profile.get('split_mode', 'layer')),
+            '--tensor-split', str(profile.get('tensor_split', '50,50')),
+            '--override-tensor', r'per_layer_token_embd\.weight=CPU',
+            '--flash-attn', 'auto',
+            '--jinja',
+            '--no-webui',
+        ]
+        cache_reuse = 256 if profile.get('prefix_reuse', True) else 0
+        args += ['--cache-reuse', str(cache_reuse)]
+        if profile.get('ubatch'):
+            args += ['--ubatch-size', str(profile['ubatch'])]
+        if profile.get('api_key'):
+            args += ['--api-key', str(profile['api_key'])]
+        if profile.get('cors'):
+            args += ['--cors-origins', '*']
+        if profile.get('llama_args'):
+            args += [str(x) for x in profile['llama_args']]
+        self.args = args
+
+    def build_env(self):
+        env = super().build_env()
+        roots = {self.binary.parent, self.binary.parent.parent}
+        lib_dirs = []
+        for root in roots:
+            if not root.is_dir():
+                continue
+            for item in root.rglob('*.so*'):
+                if item.is_file():
+                    lib_dirs.append(str(item.parent))
+        existing = env.get('LD_LIBRARY_PATH', '')
+        parts = list(dict.fromkeys([*lib_dirs, *([existing] if existing else [])]))
+        env['LD_LIBRARY_PATH'] = ':'.join(parts)
+        return env

@@ -49,20 +49,20 @@ FAST_SM75_EXTRA_ARGS = [
 
 PRESETS = {
     'quality': {
-        'model': 'ninfer-q4km',
+        'model': 'llamacpp-qwen4-re-q4km',
         'split': 'tensor',
-        'tensor_split': '48,52',
-        'tensor_split_by_ctx': {65536: '48,52', 131072: '44,56', 262144: '44,56'},
-        'spec_type': 'dflash2',
-        'draft': 7,
-        'draft_min_p': 0.55,
+        'tensor_split': '50,50',
+        'tensor_split_by_ctx': {65536: '50,50', 131072: '50,50', 262144: '50,50'},
+        'spec_type': 'none',
+        'draft': 0,
+        'draft_min_p': 0.0,
         'lookup_ngram': 0,
         'lookup_draft_tokens': 7,
         'tp_prompt_partials': 'bf16',
-        'ubatch_by_ctx': {65536: 2048, 131072: 2048, 262144: 512},
-        'kv_by_ctx': {65536: 'int8', 131072: 'rk8v4', 262144: 'rk4v4'},
-        'extra_args': FAST_SM75_EXTRA_ARGS,
-        'env': FAST_SM75_ENV,
+        'ubatch_by_ctx': {65536: 512, 131072: 512, 262144: 512},
+        'kv_by_ctx': {65536: 'int8', 131072: 'int8', 262144: 'int8'},
+        'extra_args': [],
+        'env': {},
     },
     'fast': {
         'model': 'ninfer-iq2s',
@@ -137,7 +137,7 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
         'spec_type': resolved_spec,
         'draft': resolved_draft,
         'context_tokens': context,
-        'vision': vision,
+        'vision': bool(vision and spec.get('vision_bundled', True)),
         'vision_residency': vision_residency,
         'tp_prompt_partials': resolved_partials,
         'prefix_reuse': bool(prefix_reuse),
@@ -158,17 +158,21 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
         profile['extra_args'] = extra_args
     env = dict(base.get('env') or {})
     t4_profile = config_path('t4-device-profile.json', root)
-    if t4_profile.is_file() and 'NINFER_DEVICE_PROFILES' not in os.environ:
+    if spec['engine'] == 'ninfer' and t4_profile.is_file() and 'NINFER_DEVICE_PROFILES' not in os.environ:
         env.setdefault('NINFER_DEVICE_PROFILES', str(t4_profile))
     if qsa_top_blocks is not None:
         env['NINFER_QSA_TOP_BLOCKS'] = str(int(qsa_top_blocks))
     if env:
         profile['env'] = env
+    if spec.get('llama_args'):
+        profile['llama_args'] = list(spec['llama_args'])
     return spec['engine'], spec, profile, protocol
 
 
 def mounted_bundle(spec, dataset, attach, inputs=Path('/kaggle/input')):
     """Resolve only the requested dataset under legacy and owner-qualified Kaggle mounts."""
+    if spec.get('engine') != 'ninfer' or 'engram' not in spec:
+        return None
     owner, slug = dataset.split('/')[:2]
     root = inputs / 'datasets' / owner / slug
     if not root.is_dir():
@@ -278,7 +282,7 @@ def _prefetch_bundle(bundle, marker=None, cancel=None, workers=80, chunk=8 << 20
 def main(*, kaggle=False):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--preset', choices=sorted(PRESETS), default='quality',
-                   help='quality (UD-Q4_K_M + DFlash2 d7, +4.6%% higher quality than fast, 114-123 tps) or fast (GSQ-RCO-IQ2_S + DFlash2 d7, ~11%% faster than quality, 126-138 tps)')
+                   help='quality (Qwen4-35B-A3B-RE Q4_K_M GGUF via llama.cpp) or fast (legacy GSQ-RCO-IQ2_S NInfer preset)')
     p.add_argument('--model', help='Override model key from configs/models.json')
     p.add_argument('--root', type=Path, default=None, help='Optional repo root override for configs')
     p.add_argument('--context', type=int, default=65536)
@@ -340,9 +344,12 @@ def main(*, kaggle=False):
         host=args.host, port=args.port, served_model_name=args.served_model_name,
         api_key=api_key, cors=cors,
     )
-    binary = args.binary.resolve() if args.binary else (
-        args.scratch.resolve() / 'runtime-ninfer-prebuilt/extracted/ninfer-serve'
-    )
+    if args.binary:
+        binary = args.binary.resolve()
+    elif engine == 'llamacpp':
+        binary = args.scratch.resolve() / 'runtime-llamacpp/extracted/llama-server'
+    else:
+        binary = args.scratch.resolve() / 'runtime-ninfer-prebuilt/extracted/ninfer-serve'
     needs_dflash2_attach = bool(
         profile.get('spec_type') == 'dflash2' and not spec.get('dflash2_bundled') and spec.get('dflash2_source')
     )
@@ -354,7 +361,7 @@ def main(*, kaggle=False):
         )
         dummy_bundle = {
             'model': model_path,
-            'engram': args.scratch / 'models' / spec['engram']['file'],
+            'engram': args.scratch / 'models' / spec['engram']['file'] if 'engram' in spec else None,
             'mmproj': None,
         }
         if args.dataset:
@@ -362,7 +369,8 @@ def main(*, kaggle=False):
             mount = Path('/kaggle/input/datasets') / owner / slug
             model = spec['attached_model'] if needs_dflash2_attach else spec['model']
             dummy_bundle['model'] = mount / model['file']
-            dummy_bundle['engram'] = mount / spec['engram']['file']
+            if 'engram' in spec:
+                dummy_bundle['engram'] = mount / spec['engram']['file']
             if not args.binary and not args.build_sm75_fork:
                 binary = args.scratch.resolve() / 'runtime-ninfer/build/apps/ninfer-serve'
         server = create_server(engine, binary, dummy_bundle, profile, protocol, args.output)
@@ -377,7 +385,10 @@ def main(*, kaggle=False):
         return
 
     with ExitStack() as stack:
-        bundle = mounted_bundle(spec, protocol['serve_dataset'], needs_dflash2_attach) if args.dataset else None
+        bundle = (
+            mounted_bundle(spec, protocol['serve_dataset'], needs_dflash2_attach)
+            if args.dataset and engine == 'ninfer' else None
+        )
         mounted = bundle is not None
         tunnel = None
         connection = None
@@ -451,7 +462,7 @@ def main(*, kaggle=False):
                     env['KINFER_ENGRAM_START'] = str(marker)
                     env.setdefault('CUDA_MODULE_LOADING', 'LAZY')
                     env.setdefault('OMP_WAIT_POLICY', 'PASSIVE')
-                else:
+                elif bundle.get('engram') is not None:
                     # Without the reader, NInfer opens the remote table in random
                     # mode. Keep the previous local Engram path in that case.
                     import shutil

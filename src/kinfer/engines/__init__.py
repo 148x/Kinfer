@@ -1,5 +1,6 @@
 """NInfer v3 engine interface for Qwen4-35B-A3B on Kaggle dual T4 GPUs."""
 from .base import BaseServer, checkout, cuda_driver_options, download_model_bundle, environment
+from .llamacpp import LlamaServer, build_llamacpp
 from .ninfer import NinferServer, attach_dflash2_q8_0, build_ninfer
 
 
@@ -11,18 +12,22 @@ def build_engine(engine, protocol, scratch, output, export=False, patch_file=Non
             patch_file=patch_file, source_revision=source_revision,
             build_sm75_fork=build_sm75_fork, root=root,
         )
+    if engine == 'llamacpp':
+        return build_llamacpp(protocol, scratch, output, root=root)
     raise ValueError(f'Unsupported engine: {engine}')
 
 
 def create_server(engine, binary, bundle, profile, protocol, output):
     if engine == 'ninfer':
         return NinferServer(binary, bundle, profile, protocol, output)
+    if engine == 'llamacpp':
+        return LlamaServer(binary, bundle, profile, protocol, output)
     raise ValueError(f'Unsupported engine: {engine}')
 
 
 __all__ = [
-    'BaseServer', 'NinferServer',
-    'attach_dflash2_q8_0', 'build_engine', 'build_ninfer',
+    'BaseServer', 'LlamaServer', 'NinferServer',
+    'attach_dflash2_q8_0', 'build_engine', 'build_llamacpp', 'build_ninfer',
     'checkout', 'create_server', 'cuda_driver_options',
     'download_model_bundle', 'environment',
 ]

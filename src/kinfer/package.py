@@ -45,6 +45,12 @@ def package_serve(root, account, owner, slug, title, destination, preset='qualit
     destination = Path(destination)
     enforce_context(context)
     protocol = read_json(config_path('protocol.json', root))
+    from .serve import PRESETS as SERVE_PRESETS
+    models = read_json(config_path('models.json', root))
+    preset_model = (SERVE_PRESETS.get(preset) or {}).get('model')
+    engine = (models.get(preset_model) or {}).get('engine', 'ninfer')
+    if engine != 'ninfer':
+        use_dataset = False
     _, encoded, digest = _zip_kinfer_source(root)
     serve_argv = [
         'kinfer.serve',

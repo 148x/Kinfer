@@ -349,7 +349,7 @@ def _delete_queued(account, handle):
         raise RuntimeError(f'Could not delete queued kernel {handle}. Stopped before resubmitting.')
 
 
-def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
+def launch_kaggle_serve(root=None, preset='quality', account='auto', context=65536,
                         served_model_name=DEFAULT_SERVED_MODEL_NAME, api_key=None, max_hours=8.5,
                         qsa_top_blocks=None, use_sm75_fork=True, build_sm75_fork=False,
                         queue_wait_seconds=SERVE_QUEUE_WAIT, max_retries=0, wait_ready=True,
@@ -382,7 +382,11 @@ def launch_kaggle_serve(root=None, preset='fast', account='auto', context=65536,
     if not race_accounts:
         race_accounts = [(account, owner)]
 
-    use_dataset = bool(use_dataset and use_sm75_fork and protocol.get('serve_dataset'))
+    from .serve import PRESETS as SERVE_PRESETS
+    models = read_json(config_path('models.json', root))
+    preset_model = (SERVE_PRESETS.get(preset) or {}).get('model')
+    engine = (models.get(preset_model) or {}).get('engine', 'ninfer')
+    use_dataset = bool(use_dataset and use_sm75_fork and protocol.get('serve_dataset') and engine == 'ninfer')
     kernel_sources = []
     if not use_dataset and use_sm75_fork and not build_sm75_fork and account in fork_exports:
         export_handle = fork_exports[account]
@@ -724,7 +728,7 @@ def main():
     p.add_argument('--queue-wait', type=int)
     p.add_argument('--max-retries', type=int, help=f'Serve attempts (default {DEFAULT_SERVE_MAX_RETRIES}; 0 retries indefinitely)')
     p.add_argument('--start-attempt', type=int, default=1)
-    p.add_argument('--preset', choices=['quality', 'fast'], default='fast')
+    p.add_argument('--preset', choices=['quality', 'fast'], default='quality')
     p.add_argument('--account', default='auto', help='Kaggle account number or auto (highest GPU quota)')
     p.add_argument('--context', type=int, default=65536)
     p.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME)
