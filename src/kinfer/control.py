@@ -40,8 +40,8 @@ from .package import package, package_serve
 
 
 SESSION_FILENAME = '.kinfer-session.json'
-SERVE_QUEUE_WAIT = 10
-DEFAULT_SERVE_MAX_RETRIES = 20
+SERVE_QUEUE_WAIT = 600
+DEFAULT_SERVE_MAX_RETRIES = 3
 
 CLOUDFLARE_URL_RE = re.compile(r'^https://[a-z0-9-]+\.trycloudflare\.com$')
 

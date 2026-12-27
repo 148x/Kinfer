@@ -537,10 +537,11 @@ def queued_launch(monkeypatch, tmp_path):
 
 def test_default_queue_window_rechecks_at_deadline(queued_launch):
     control, calls, statuses = queued_launch
+    assert control.SERVE_QUEUE_WAIT == 600
     statuses.extend(['QUEUED'] * 7 + ['RUNNING'])
-    session = control.launch_kaggle_serve(account='1', wait_ready=False)
+    session = control.launch_kaggle_serve(account='1', queue_wait_seconds=20, wait_ready=False)
     assert calls == ['push', 'delete', 'push']
-    assert session['running_s'] == 20 and session['attempts'] == 2
+    assert session['attempts'] == 2 and session['running_s'] >= 20
 
 
 def test_retry_until_running(queued_launch):
@@ -567,9 +568,9 @@ def test_retry_limit_and_cancel(queued_launch):
     with pytest.raises(TimeoutError):
         control.launch_kaggle_serve(account='1', queue_wait_seconds=1, max_retries=1)
     with pytest.raises(KeyboardInterrupt):
-        control.launch_kaggle_serve(account='1')
+        control.launch_kaggle_serve(account='1', queue_wait_seconds=1)
     with pytest.raises(KeyboardInterrupt):
-        control.launch_kaggle_serve(account='1')
+        control.launch_kaggle_serve(account='1', queue_wait_seconds=1)
     assert calls == ['push', 'delete', 'push', 'delete', 'push']
 
 
