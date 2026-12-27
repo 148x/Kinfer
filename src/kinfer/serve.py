@@ -169,7 +169,87 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
     return spec['engine'], spec, profile, protocol
 
 
-def mounted_bundle(spec, dataset, attach, inputs=Path('/kaggle/input')):
+def _assemble_llamacpp_parts(spec, root, target_dir):
+    pin = spec['model']
+    count = int(spec.get('kaggle_parts') or 0)
+    names = [f"{pin['file']}.part-{i:02d}-of-{count:02d}" for i in range(count)]
+    paths = [root / name for name in names]
+    found_sizes = []
+    for path in paths:
+        if not path.is_file():
+            raise RuntimeError(f'Missing dataset asset {path}. Retry with --no-dataset.')
+        found_sizes.append(path.stat().st_size)
+    if sum(found_sizes) != pin['size']:
+        raise RuntimeError(f'Truncated dataset parts under {root}: {sum(found_sizes)} != {pin["size"]}')
+    target_dir = Path(target_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / pin['file']
+    if target.is_file() and target.stat().st_size == pin['size']:
+        return target
+    temporary = target_dir / f'.{pin["file"]}.{os.getpid()}.assembling'
+    offsets = []
+    offset = 0
+    for size in found_sizes:
+        offsets.append(offset)
+        offset += size
+    with temporary.open('wb') as handle:
+        handle.truncate(pin['size'])
+    fd = os.open(temporary, os.O_RDWR)
+    progress = [0] * count
+    lock = threading.Lock()
+    started = time.monotonic()
+    stop_report = threading.Event()
+
+    def report():
+        last_time, last_bytes = started, 0
+        while not stop_report.wait(10):
+            now = time.monotonic()
+            done = sum(progress)
+            rate = max(0.0, (done - last_bytes) / max(0.001, now - last_time) / 1e6)
+            event('assemble_progress', file=pin['file'], assembled_bytes=done,
+                  total_bytes=pin['size'], percent=round(done * 100.0 / pin['size'], 1),
+                  rate_mbps=round(rate, 1), elapsed_s=round(now - started, 1))
+            last_time, last_bytes = now, done
+
+    def copy_part(index, path, base):
+        position = base
+        with path.open('rb') as src:
+            while True:
+                chunk = src.read(8 << 20)
+                if not chunk:
+                    break
+                written = 0
+                while written < len(chunk):
+                    n = os.pwrite(fd, chunk[written:], position + written)
+                    written += n
+                position += len(chunk)
+                with lock:
+                    progress[index] += len(chunk)
+
+    reporter = threading.Thread(target=report, daemon=True)
+    reporter.start()
+    try:
+        with ThreadPoolExecutor(max_workers=min(count, 32)) as pool:
+            futs = [pool.submit(copy_part, i, path, offsets[i]) for i, path in enumerate(paths)]
+            for fut in futs:
+                fut.result()
+        os.close(fd)
+        fd = -1
+        if temporary.stat().st_size != pin['size']:
+            raise RuntimeError('Reassembled GGUF size mismatch')
+        temporary.replace(target)
+    finally:
+        stop_report.set()
+        reporter.join(timeout=1)
+        if fd >= 0:
+            os.close(fd)
+        temporary.unlink(missing_ok=True)
+    event('assemble_complete', file=pin['file'], bytes=pin['size'],
+          elapsed_s=round(time.monotonic() - started, 1))
+    return target
+
+
+def mounted_bundle(spec, dataset, attach, inputs=Path('/kaggle/input'), target_dir=None):
     """Resolve only the requested dataset under legacy and owner-qualified Kaggle mounts."""
     if spec.get('engine') == 'llamacpp':
         owner, slug = dataset.split('/')[:2]
@@ -179,9 +259,14 @@ def mounted_bundle(spec, dataset, attach, inputs=Path('/kaggle/input')):
         if not root.is_dir():
             return None
         pin = spec['model']
-        path = root / pin['file']
-        if not path.is_file() or path.stat().st_size != pin['size']:
-            raise RuntimeError(f'Missing or truncated dataset asset {path}. Retry with --no-dataset.')
+        if spec.get('kaggle_parts'):
+            if target_dir is None:
+                raise RuntimeError('Dataset has split parts; target_dir is required to reassemble')
+            path = _assemble_llamacpp_parts(spec, root, target_dir)
+        else:
+            path = root / pin['file']
+            if not path.is_file() or path.stat().st_size != pin['size']:
+                raise RuntimeError(f'Missing or truncated dataset asset {path}. Retry with --no-dataset.')
         event('dataset_mounted', dataset=dataset, model=pin['file'])
         return {'model': path, 'engram': None, 'mmproj': None}
     if spec.get('engine') != 'ninfer' or 'engram' not in spec:
@@ -400,7 +485,8 @@ def main(*, kaggle=False):
 
     with ExitStack() as stack:
         bundle = (
-            mounted_bundle(spec, dataset_ref, needs_dflash2_attach)
+            mounted_bundle(spec, dataset_ref, needs_dflash2_attach,
+                           target_dir=args.scratch / 'models')
             if args.dataset and dataset_ref else None
         )
         mounted = bundle is not None

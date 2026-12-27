@@ -506,10 +506,15 @@ def test_dataset_kernel_uses_mounted_files(tmp_path, preset):
     owner_q, slug_q, _ = dataset_q.split('/')
     root_q = tmp_path / 'datasets' / owner_q / slug_q
     root_q.mkdir(parents=True)
-    spec_q['model']['size'] = 4
-    (root_q / spec_q['model']['file']).write_bytes(b'test')
-    bundle_q = mounted_bundle(spec_q, dataset_q, False, tmp_path)
-    assert bundle_q['model'] == root_q / spec_q['model']['file']
+    count = spec_q['kaggle_parts']
+    spec_q['model']['size'] = count
+    for i in range(count):
+        name = f"{spec_q['model']['file']}.part-{i:02d}-of-{count:02d}"
+        (root_q / name).write_bytes(bytes([i]))
+    target_q = tmp_path / 'models'
+    bundle_q = mounted_bundle(spec_q, dataset_q, False, tmp_path, target_dir=target_q)
+    assert bundle_q['model'] == target_q / spec_q['model']['file']
+    assert bundle_q['model'].read_bytes() == bytes(range(count))
     assert mounted_bundle(spec_q, dataset_q, False, tmp_path / 'empty') is None
 
 
@@ -689,7 +694,7 @@ def test_dataset_startup_and_cleanup(monkeypatch, tmp_path):
     monkeypatch.setattr(serve, 'environment', lambda *a, **kw: None)
     monkeypatch.setattr(serve, 'CloudflareTunnel', Tunnel)
     monkeypatch.setattr(serve, 'create_server', lambda *a: Server())
-    monkeypatch.setattr(serve, 'mounted_bundle', lambda spec, dataset, attach: {
+    monkeypatch.setattr(serve, 'mounted_bundle', lambda spec, dataset, attach, **kw: {
         'model': spec['model']['sha256'], 'engram': spec['engram']['sha256']})
     roots = read_json(config_path('protocol.json')).get('chunk_sha256_8mib', {})
     monkeypatch.setattr(serve, '_mounted_sha256', lambda path, workers: roots[path])

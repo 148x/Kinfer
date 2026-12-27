@@ -228,6 +228,7 @@
     },
     "vision_bundled": false,
     "kaggle_dataset": "akashwhat/kinfer-qwen4-35b-a3b-re-q4km/1",
+    "kaggle_parts": 32,
     "llama_args": [
       "--reasoning-format", "deepseek"
     ]
