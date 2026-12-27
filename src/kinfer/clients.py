@@ -287,19 +287,24 @@ def _attach_opencode(session):
     path = _opencode_path()
     data = _read_json_obj(path)
     data.setdefault('$schema', 'https://opencode.ai/config.json')
-    providers = data.setdefault('provider', {})
+    providers = data.setdefault('providers', {})
     providers['kinfer'] = {
-        'npm': '@ai-sdk/openai-compatible',
         'name': 'Kinfer (Kaggle Dual-T4)',
-        'options': {
+        'package': '@opencode/ai/providers/openai-compatible',
+        'settings': {
             'baseURL': base_url,
             'apiKey': api_key,
+            'chunkTimeout': 600000,
         },
         'models': {
             model: {
                 'name': f'Qwen4-35B-A3B ({preset})',
                 'limit': {'context': ctx, 'output': 16384},
-                'modalities': {'input': ['text', 'image'], 'output': ['text']},
+                'capabilities': {
+                    'tools': True,
+                    'input': ['text'],
+                    'output': ['text'],
+                },
             },
         },
     }
@@ -313,9 +318,10 @@ def _detach_opencode():
     if not path.is_file():
         return {'client': 'opencode', 'detached': True, 'config': str(path)}
     data = _read_json_obj(path)
-    providers = data.get('provider')
-    if isinstance(providers, dict):
-        providers.pop('kinfer', None)
+    for key in ('providers', 'provider'):
+        providers = data.get(key)
+        if isinstance(providers, dict):
+            providers.pop('kinfer', None)
     if isinstance(data.get('model'), str) and data['model'].startswith('kinfer/'):
         data.pop('model', None)
     _write_json_obj(path, data)

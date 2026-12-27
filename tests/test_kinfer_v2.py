@@ -357,7 +357,7 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
     # to confirm non-destructive merge and clean migration.
     oc = client_config_path('opencode')
     oc.parent.mkdir(parents=True, exist_ok=True)
-    oc.write_bytes(b'\xef\xbb\xbf' + (json.dumps({'provider': {'existing': {'name': 'KeepMe'}}}) + '\n').encode('utf-8'))
+    oc.write_bytes(b'\xef\xbb\xbf' + (json.dumps({'providers': {'existing': {'name': 'KeepMe'}}}) + '\n').encode('utf-8'))
 
     cx = client_config_path('codex')
     cx_legacy = cx.parent / 'config.toml'
@@ -383,9 +383,9 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
         attach_client(cid, session1)
 
     oc_data = json.loads(oc.read_text(encoding='utf-8'))
-    assert 'existing' in oc_data['provider']
-    assert oc_data['provider']['kinfer']['options']['baseURL'] == 'https://one.trycloudflare.com/v1'
-    assert oc_data['provider']['kinfer']['models']['kinfer-Qwen4-35B']['limit']['context'] == 131072
+    assert 'existing' in oc_data['providers']
+    assert oc_data['providers']['kinfer']['settings']['baseURL'] == 'https://one.trycloudflare.com/v1'
+    assert oc_data['providers']['kinfer']['models']['kinfer-Qwen4-35B']['limit']['context'] == 131072
 
     assert cx.name == 'config.toml'
     cx_text = cx.read_text(encoding='utf-8')
@@ -412,7 +412,7 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
     session2 = {**session1, 'url': 'https://two.trycloudflare.com', 'base_url': 'https://two.trycloudflare.com/v1', 'api_key': 'sk-kinfer-key2', 'context': 65536}
     synced = sync_connected_clients(session2)
     assert len(synced) == 4
-    assert json.loads(oc.read_text(encoding='utf-8'))['provider']['kinfer']['options']['baseURL'] == 'https://two.trycloudflare.com/v1'
+    assert json.loads(oc.read_text(encoding='utf-8'))['providers']['kinfer']['settings']['baseURL'] == 'https://two.trycloudflare.com/v1'
     assert 'https://two.trycloudflare.com/v1' in cx.read_text(encoding='utf-8')
     cl_data2 = json.loads(cl.read_text(encoding='utf-8'))
     assert cl_data2['env']['ANTHROPIC_BASE_URL'] == 'https://two.trycloudflare.com'
@@ -422,8 +422,8 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
     # Detach removes only Kinfer entries and restores pre-existing Codex and Claude configs.
     for cid in ('opencode', 'codex', 'pi', 'claude'):
         detach_client(cid)
-    assert 'kinfer' not in json.loads(oc.read_text(encoding='utf-8'))['provider']
-    assert 'existing' in json.loads(oc.read_text(encoding='utf-8'))['provider']
+    assert 'kinfer' not in json.loads(oc.read_text(encoding='utf-8'))['providers']
+    assert 'existing' in json.loads(oc.read_text(encoding='utf-8'))['providers']
     assert not (cx.parent / 'kinfer.config.toml').exists()
     assert not (cx.parent / 'kinfer-models.json').exists()
     restored_codex = cx.read_text(encoding='utf-8')
@@ -1377,7 +1377,7 @@ def test_clients_suspend_on_stop_auto_restore_and_clean_claude_hooks(tmp_path, m
     session2 = {**session1, 'handle': 'u/serve-2', 'url': 'https://two.trycloudflare.com', 'base_url': 'https://two.trycloudflare.com/v1', 'api_key': 'sk-two'}
     synced = cl.sync_connected_clients(session2)
     assert len(synced) == 4 and cl.load_connected()['active'] is True
-    assert json.loads(oc_path.read_text(encoding='utf-8'))['provider']['kinfer']['options']['baseURL'] == 'https://two.trycloudflare.com/v1'
+    assert json.loads(oc_path.read_text(encoding='utf-8'))['providers']['kinfer']['settings']['baseURL'] == 'https://two.trycloudflare.com/v1'
     assert 'https://two.trycloudflare.com/v1' in cx_path.read_text(encoding='utf-8')
     assert json.loads(pi_path.read_text(encoding='utf-8'))['providers']['kinfer']['baseUrl'] == 'https://two.trycloudflare.com/v1'
     assert json.loads(cl_path.read_text(encoding='utf-8'))['env']['ANTHROPIC_BASE_URL'] == 'https://two.trycloudflare.com'
