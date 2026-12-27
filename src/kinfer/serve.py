@@ -606,6 +606,19 @@ def main(*, kaggle=False):
             if tunnel:
                 connection.result()
                 tunnel.verify()
+                tunnel_url = str(tunnel.url or '').rstrip('/')
+                if tunnel_url:
+                    import shlex
+                    attach_command = (
+                        f"kinfer attach --url {shlex.quote(tunnel_url)}"
+                        + (f" --api-key {shlex.quote(str(api_key))}" if api_key else '')
+                        + f" --model {shlex.quote(str(profile['served_model_name']))}"
+                        + f" --context {int(args.context)} --preset {shlex.quote(str(args.preset))}"
+                    )
+                    event('interactive_attach', url=tunnel_url, base_url=tunnel_url + '/v1',
+                          api_key=api_key or '', model=profile['served_model_name'],
+                          context=int(args.context), preset=args.preset,
+                          command=attach_command)
             while not stopped.wait(2):
                 if server.process.poll() is not None:
                     raise RuntimeError('Inference server exited; inspect server log')

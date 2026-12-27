@@ -22,6 +22,7 @@ from .common import DEFAULT_SERVED_MODEL_NAME
 from .control import (
     DEFAULT_SERVE_MAX_RETRIES,
     SERVE_QUEUE_WAIT,
+    attach_interactive_session,
     launch_kaggle_serve,
     load_session,
     serve_status_info,
@@ -554,6 +555,14 @@ def main(argv=None):
                          help='Maximum attempts (default: %(default)s; 0 retries indefinitely)')
     p_serve.add_argument('--json', action='store_true', dest='as_json')
 
+    p_attach = sub.add_parser('attach', help='Attach to a manually started server (e.g. Kaggle interactive notebook)')
+    p_attach.add_argument('--url', required=True, help='Server base URL or tunnel URL')
+    p_attach.add_argument('--api-key', default=None, help='Server bearer API key')
+    p_attach.add_argument('--model', default=DEFAULT_SERVED_MODEL_NAME)
+    p_attach.add_argument('--context', type=int, default=65536)
+    p_attach.add_argument('--preset', default='quality')
+    p_attach.add_argument('--no-smoke', action='store_true', help='Skip live smoke check')
+
     p_status = sub.add_parser('status', help='Check active serving session and Kaggle GPU quotas')
     p_status.add_argument('--quotas', action='store_true', help='Also fetch live GPU quotas for all accounts')
     p_status.add_argument('--json', action='store_true', dest='as_json')
@@ -628,6 +637,14 @@ def main(argv=None):
             if session.get('base_url'):
                 for item in sync_connected_clients(session):
                     ui.success(f"Synced {CLIENTS[item['client']]['label']} -> {item['usage']}")
+    elif args.cmd == 'attach':
+        session = attach_interactive_session(
+            args.url, api_key=args.api_key, model=args.model, context=args.context,
+            preset=args.preset, run_smoke=not args.no_smoke,
+        )
+        _print_serve_summary(session)
+        for item in sync_connected_clients(session):
+            ui.success(f"Synced {CLIENTS[item['client']]['label']} -> {item['usage']}")
     elif args.cmd == 'status':
         info = serve_status_info()
         if args.as_json:

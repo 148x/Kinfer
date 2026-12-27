@@ -530,10 +530,15 @@ def launch_kaggle_serve(root=None, preset='quality', account='auto', context=655
                                         f"({int(last_queue_report - started)}s)")
                         terminal = [
                             (item['handle'], st['raw']) for item, st in zip(pushed, results)
-                            if (st['status'] or '').split('.')[-1].upper() in ('COMPLETE', 'ERROR', 'CANCELLED', 'CANCELED')
+                            if (st['status'] or '').split('.')[-1].upper() in ('COMPLETE', 'ERROR', 'CANCELLED', 'CANCELED',
+                                                                               'CANCEL_ACKNOWLEDGED')
                         ]
                         if len(terminal) == len(pushed):
-                            raise RuntimeError(f"Serving kernel {terminal[0][0]} stopped: {terminal[0][1]}")
+                            raise RuntimeError(
+                                f"Serving kernel {terminal[0][0]} stopped: {terminal[0][1]}\n"
+                                "If you opened the Kaggle notebook editor, run the server there with Run All, "
+                                "then copy the `kinfer attach ...` command from its output into your terminal."
+                            )
                         if time.monotonic() >= deadline:
                             if all(s != 'QUEUED' for s, _ in last_statuses.values()):
                                 h0, (_, r0) = next(iter(last_statuses.items()))
@@ -673,6 +678,44 @@ def launch_kaggle_serve(root=None, preset='quality', account='auto', context=655
             if loser_cleanup_errors and progress_cb:
                 for handle, msg in loser_cleanup_errors:
                     progress_cb(f'Warning: failed to delete queued runner-up kernel {handle}: {msg}')
+
+
+def attach_interactive_session(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, context=65536,
+                               preset='quality', root=None, run_smoke=False):
+    """Save a live session for a server started manually (e.g. Kaggle interactive notebook)."""
+    raw = str(url or '').strip().rstrip('/')
+    if not raw:
+        raise ValueError('A server URL is required')
+    if raw.endswith('/v1'):
+        raw = raw[:-3]
+    validate_http_url(raw)
+    base_url = raw + '/v1'
+    session = {
+        'account': 'interactive',
+        'owner': 'interactive',
+        'slug': 'interactive',
+        'attempts': 1,
+        'running_s': 0.0,
+        'handle': 'interactive',
+        'preset': preset,
+        'context': int(context),
+        'model': model,
+        'qsa_top_blocks': None,
+        'kernel_sources': [],
+        'dataset': None,
+        'api_key': api_key or '',
+        'started_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        'url': raw,
+        'base_url': base_url,
+        'runtime': 'interactive',
+    }
+    if run_smoke:
+        session['smoke'] = smoke_endpoint(
+            raw, api_key=api_key, model=model, run_vision=False,
+        )
+    session_path = _save_session(session, root)
+    session['session_file'] = str(session_path)
+    return session
 
 
 def _clear_session_files(root=None):
