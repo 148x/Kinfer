@@ -249,6 +249,76 @@ def _assemble_llamacpp_parts(spec, root, target_dir):
     return target
 
 
+def _stage_mounted_llamacpp_model(source, target_dir):
+    """Copy a mounted gcsfuse GGUF to local scratch with parallel independent reads."""
+    source = Path(source)
+    target_dir = Path(target_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / source.name
+    total = source.stat().st_size
+    if target.is_file() and target.stat().st_size == total:
+        return target
+    temporary = target_dir / f'.{source.name}.{os.getpid()}.staging'
+    with temporary.open('wb') as handle:
+        handle.truncate(total)
+    fd = os.open(temporary, os.O_RDWR)
+    chunk = 64 << 20
+    ranges = [(offset, min(chunk, total - offset)) for offset in range(0, total, chunk)]
+    progress = [0] * len(ranges)
+    lock = threading.Lock()
+    started = time.monotonic()
+    stop_report = threading.Event()
+
+    def report():
+        last_time, last_bytes = started, 0
+        while not stop_report.wait(10):
+            now = time.monotonic()
+            done = sum(progress)
+            rate = max(0.0, (done - last_bytes) / max(0.001, now - last_time) / 1e6)
+            event('stage_progress', file=source.name, downloaded_bytes=done,
+                  total_bytes=total, percent=round(done * 100.0 / total, 1),
+                  rate_mbps=round(rate, 1), elapsed_s=round(now - started, 1))
+            last_time, last_bytes = now, done
+
+    def copy_chunk(index, offset, length):
+        try:
+            with source.open('rb', buffering=0) as src:
+                src.seek(offset)
+                data = src.read(length)
+            if len(data) != length:
+                raise RuntimeError(f'Short read from mounted dataset at {offset}')
+            written = 0
+            while written < length:
+                n = os.pwrite(fd, data[written:], offset + written)
+                written += n
+            with lock:
+                progress[index] = length
+        except OSError:
+            raise
+
+    reporter = threading.Thread(target=report, daemon=True)
+    reporter.start()
+    try:
+        with ThreadPoolExecutor(max_workers=min(32, len(ranges))) as pool:
+            futures = [pool.submit(copy_chunk, i, off, ln) for i, (off, ln) in enumerate(ranges)]
+            for fut in futures:
+                fut.result()
+        os.close(fd)
+        fd = -1
+        if temporary.stat().st_size != total:
+            raise RuntimeError('Staged GGUF size mismatch')
+        temporary.replace(target)
+    finally:
+        stop_report.set()
+        reporter.join(timeout=1)
+        if fd >= 0:
+            os.close(fd)
+        temporary.unlink(missing_ok=True)
+    event('stage_complete', file=source.name, bytes=total,
+          elapsed_s=round(time.monotonic() - started, 1))
+    return target
+
+
 def mounted_bundle(spec, dataset, attach, inputs=Path('/kaggle/input'), target_dir=None):
     """Resolve only the requested dataset under legacy and owner-qualified Kaggle mounts."""
     if spec.get('engine') == 'llamacpp':
@@ -490,6 +560,10 @@ def main(*, kaggle=False):
             if args.dataset and dataset_ref else None
         )
         mounted = bundle is not None
+        if (mounted and engine == 'llamacpp'
+                and str(bundle.get('model', '')).startswith('/kaggle/input/')):
+            bundle = {**bundle, 'model': _stage_mounted_llamacpp_model(
+                bundle['model'], args.scratch / 'models')}
         tunnel = None
         connection = None
         pool = None

@@ -294,6 +294,7 @@ def _attach_opencode(session):
         'settings': {
             'baseURL': base_url,
             'apiKey': api_key,
+            'headerTimeout': 900000,
             'chunkTimeout': 600000,
         },
         'models': {

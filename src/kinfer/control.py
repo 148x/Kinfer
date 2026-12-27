@@ -132,7 +132,7 @@ def parse_progress_events(log_text):
         if not isinstance(evt, dict):
             continue
         kind = evt.get('event')
-        if kind in ('download_progress', 'assemble_progress', 'server_loading'):
+        if kind in ('download_progress', 'assemble_progress', 'stage_progress', 'server_loading'):
             latest[kind] = evt
     return latest
 
@@ -153,6 +153,12 @@ def format_progress_event(evt):
         rate = float(evt.get('rate_mbps') or 0)
         pct = float(evt.get('percent') or 0)
         return f"Assembling dataset {evt.get('file')}: {got / 1e9:.2f}/{total / 1e9:.2f} GB ({pct:.1f}%) · {rate:.0f} MB/s"
+    if kind == 'stage_progress':
+        got = float(evt.get('downloaded_bytes') or 0)
+        total = float(evt.get('total_bytes') or 0)
+        rate = float(evt.get('rate_mbps') or 0)
+        pct = float(evt.get('percent') or 0)
+        return f"Copying dataset GGUF local: {got / 1e9:.2f}/{total / 1e9:.2f} GB ({pct:.1f}%) · {rate:.0f} MB/s"
     if kind == 'server_loading':
         tail = str(evt.get('log_tail') or '').strip()
         suffix = f" · {tail}" if tail else ''
