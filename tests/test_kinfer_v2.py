@@ -171,6 +171,12 @@ def test_serve_presets_and_helpers():
     assert prof_f['spec_type'] == 'dflash2' and prof_f['draft'] == 7 and prof_f['draft_min_p'] == 0.65
     assert 'lookup_ngram' not in prof_f and prof_f['env']['NINFER_QSA_TOP_BLOCKS'] == '256'
 
+    swift_engine, swift_spec, swift_prof, _ = resolve(ROOT, preset='quality-swift', context=131072)
+    assert swift_engine == 'ninfer'
+    assert swift_spec['model']['file'] == 'Swift-Qwen4-35B-A3B-IQ4_XS-ninfer-v3.ninfer'
+    assert swift_prof['spec_type'] == 'mtp' and swift_prof['draft'] == 2
+    assert swift_prof['vision'] is True and swift_prof['kv'] == 'rk8v4'
+
     _, _, prof_mtp, _ = resolve(ROOT, preset='quality', spec_type='mtp', draft=2, draft_min_p=0.5,
                                 tensor_split='45,55', lookup_ngram=8, lookup_draft_tokens=5,
                                 tp_prompt_partials='fp32', prefix_reuse=False,

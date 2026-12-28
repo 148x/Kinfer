@@ -102,6 +102,22 @@ PRESETS = {
         'extra_args': FAST_SM75_EXTRA_ARGS,
         'env': FAST_SM75_ENV,
     },
+    'quality-swift': {
+        'model': 'ninfer-swift-q4',
+        'split': 'tensor',
+        'tensor_split': '48,52',
+        'tensor_split_by_ctx': {65536: '48,52', 131072: '48,52', 262144: '48,52'},
+        'spec_type': 'mtp',
+        'draft': 2,
+        'draft_min_p': 0.5,
+        'lookup_ngram': 0,
+        'lookup_draft_tokens': 7,
+        'tp_prompt_partials': 'bf16',
+        'ubatch_by_ctx': {65536: 2048, 131072: 2048, 262144: 1024},
+        'kv_by_ctx': {65536: 'int8', 131072: 'rk8v4', 262144: 'rk4v4'},
+        'extra_args': FAST_SM75_EXTRA_ARGS,
+        'env': FAST_SM75_ENV,
+    },
 }
 
 

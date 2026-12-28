@@ -73,6 +73,16 @@ PRESETS = {
             262144: 'UD-Q4_K_M NInfer · 256K context · DFlash2',
         },
     },
+    'quality-swift': {
+        'model': 'Swift Qwen4 IQ4_XS NInfer',
+        'summary': 'Swift Qwen4-35B-A3B IQ4_XS · fewer thinking tokens · NInfer MTP',
+        'qsa_top_blocks': None,
+        'context': {
+            65536: 'Swift IQ4_XS NInfer · 64K context',
+            131072: 'Swift IQ4_XS NInfer · 128K context',
+            262144: 'Swift IQ4_XS NInfer · 256K context',
+        },
+    },
 }
 
 
@@ -547,7 +557,7 @@ def main(argv=None):
     p_acc.add_argument('--token', help='Kaggle API token (prefer interactive prompt or KAGGLE_API_TOKEN env)')
 
     p_serve = sub.add_parser('serve', help='Launch a private Kaggle dual-T4 OpenAI API server with HTTPS tunnel')
-    p_serve.add_argument('--preset', choices=['fast', 'quality', 'quality-ninfer'], default='quality')
+    p_serve.add_argument('--preset', choices=['fast', 'quality', 'quality-ninfer', 'quality-swift'], default='quality')
     p_serve.add_argument('--account', default='auto', help='Kaggle account number or auto (highest GPU quota)')
     p_serve.add_argument('--context', type=int, default=65536)
     p_serve.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME)
@@ -568,7 +578,7 @@ def main(argv=None):
     p_serve.add_argument('--json', action='store_true', dest='as_json')
 
     p_nb = sub.add_parser('notebook', help='Write a manual Kaggle editor notebook for interactive serving')
-    p_nb.add_argument('--preset', choices=['fast', 'quality', 'quality-ninfer'], default='quality')
+    p_nb.add_argument('--preset', choices=['fast', 'quality', 'quality-ninfer', 'quality-swift'], default='quality')
     p_nb.add_argument('--context', type=int, default=131072)
     p_nb.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME)
     p_nb.add_argument('--max-hours', type=float, default=0.0,
