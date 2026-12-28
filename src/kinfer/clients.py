@@ -305,6 +305,7 @@ def _attach_opencode(session):
                     'tools': True,
                     'input': ['text'],
                     'output': ['text'],
+                    'reasoning': {'supported': True},
                 },
             },
         },

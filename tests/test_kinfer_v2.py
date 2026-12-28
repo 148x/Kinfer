@@ -82,6 +82,20 @@ def test_ninfer_server_args_cover_presets_dflash2_and_lookup(tmp_path):
     assert srv.args[srv.args.index('--max-context') + 1] == '131072'
 
 
+def test_llamacpp_server_uses_qwen4_chat_template(tmp_path):
+    protocol = read_json(config_path('protocol.json'))
+    _, _, profile, _ = resolve(ROOT, preset='quality', context=131072)
+    srv = create_server('llamacpp', tmp_path / 'llama-server',
+                        {'model': tmp_path / 'model.gguf'}, profile, protocol, tmp_path / 'out')
+    idx = srv.args.index('--chat-template-file')
+    template = Path(srv.args[idx + 1])
+    assert template.is_file()
+    source = template.read_text(encoding='utf-8')
+    assert ' thinking' in source and '</think>' in source
+    assert '<|im_start|>assistant' in source
+    assert srv.args[srv.args.index('--reasoning-format') + 1] == 'deepseek'
+
+
 def test_vision_png_is_valid_384x256():
     png = make_vision_test_png()
     assert png.startswith(b'\x89PNG\r\n\x1a\n')
@@ -415,6 +429,7 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
     assert 'existing' in oc_data['providers']
     assert oc_data['providers']['kinfer']['settings']['baseURL'] == 'https://one.trycloudflare.com/v1'
     assert oc_data['providers']['kinfer']['models']['kinfer-Qwen4-35B']['limit']['context'] == 131072
+    assert oc_data['providers']['kinfer']['models']['kinfer-Qwen4-35B']['capabilities']['reasoning'] == {'supported': True}
 
     assert cx.name == 'config.toml'
     cx_text = cx.read_text(encoding='utf-8')

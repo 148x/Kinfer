@@ -19,7 +19,7 @@ kinfer-ctl = "kinfer.control:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-kinfer = ["configs/*.json", "configs/patches/*.patch", "engines/mounted_model.c"]
+kinfer = ["configs/*.json", "configs/*.jinja", "configs/patches/*.patch", "engines/mounted_model.c"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

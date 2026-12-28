@@ -12,6 +12,9 @@ from ..common import DEFAULT_SERVED_MODEL_NAME, event, sha256_file, write_json
 from .base import BaseServer
 
 
+QWEN4_CHAT_TEMPLATE = Path(__file__).resolve().parent.parent / 'configs' / 'qwen4-chat-template.jinja'
+
+
 def _extract_verified_archive(archive_file, staged_dir, label):
     """Extract a SHA-pinned release archive, allowing only symlinks that stay inside it."""
     staged_dir = Path(staged_dir)
@@ -171,6 +174,7 @@ class LlamaServer(BaseServer):
             '--override-tensor', r'per_layer_token_embd\.weight=CPU',
             '--flash-attn', 'auto',
             '--jinja',
+            '--chat-template-file', str(QWEN4_CHAT_TEMPLATE),
             '--no-webui',
         ]
         cache_reuse = 256 if profile.get('prefix_reuse', True) else 0
