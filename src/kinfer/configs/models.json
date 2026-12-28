@@ -19,6 +19,7 @@
   },
   "ninfer-swift-q4": {
     "engine": "ninfer",
+    "dataset_bundled": false,
     "repo": "WaveCut/Swift-Qwen4-35B-A3B-IQ4_XS-NInfer-all",
     "revision": "aa15908dc2e6ece10e8ba4f9c8e2337ebf6a0baa",
     "model": {

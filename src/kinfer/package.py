@@ -71,7 +71,9 @@ def package_serve(root, account, owner, slug, title, destination, preset='qualit
     if extra_serve_args:
         serve_argv += list(extra_serve_args)
 
-    if engine == 'ninfer':
+    if preset_spec.get('dataset_bundled') is False:
+        dataset = None
+    elif engine == 'ninfer':
         dataset = protocol.get('serve_dataset') if use_dataset and not kernel_sources else None
     else:
         dataset = preset_spec.get('kaggle_dataset') if use_dataset and not kernel_sources else None
@@ -211,6 +213,8 @@ def package_notebook(root=None, destination='kinfer-manual.ipynb', preset='quali
     spec = models.get(preset_model) or {}
     engine = spec.get('engine', 'ninfer')
     dataset_ref = protocol.get('serve_dataset') if engine == 'ninfer' else spec.get('kaggle_dataset')
+    if spec.get('dataset_bundled') is False:
+        dataset_ref = None
     dataset_slug = '/'.join(str(dataset_ref).split('/')[:2]) if dataset_ref else ''
     markdown = f'''# Kinfer manual server ({preset})
 

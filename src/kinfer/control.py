@@ -437,6 +437,8 @@ def launch_kaggle_serve(root=None, preset='quality', account='auto', context=655
     engine = preset_spec.get('engine', 'ninfer')
     dataset_ref = (protocol.get('serve_dataset') if engine == 'ninfer'
                    else preset_spec.get('kaggle_dataset'))
+    if preset_spec.get('dataset_bundled') is False:
+        dataset_ref = None
     use_dataset = bool(use_dataset and dataset_ref and (engine != 'ninfer' or use_sm75_fork))
     kernel_sources = []
     if not use_dataset and use_sm75_fork and not build_sm75_fork and account in fork_exports:
