@@ -137,6 +137,8 @@ def manual_notebook_code(root=None, preset='quality', context=131072,
     spec = models[preset_model]
     engine = spec.get('engine', 'ninfer')
     dataset_ref = protocol.get('serve_dataset') if engine == 'ninfer' else spec.get('kaggle_dataset')
+    if spec.get('dataset_bundled') is False:
+        dataset_ref = None
     dataset_slug = '/'.join(str(dataset_ref).split('/')[:2]) if dataset_ref else ''
     serve_argv = [
         'kinfer.serve', '--root', '/tmp/kinfer-source', '--preset', preset,
