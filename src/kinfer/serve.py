@@ -30,6 +30,7 @@ from .common import (
     write_private_text,
 )
 from .engines import attach_dflash2_q8_0, build_engine, create_server, download_model_bundle, environment
+from .engines.base import has_non_sm75_gpu
 from .tunnel import CloudflareTunnel
 
 
@@ -137,7 +138,8 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
             load_mode=None, lazy_mode=None, batch=None, threads=None, threads_batch=None,
             flash_attn=None, fit=None, spec_draft_n_min=None, spec_draft_p_split=None,
             spec_draft_sampling=None, spec_draft_ubatch=None, draft_kv=None,
-            qsa_top_k=None, llama_args=None, warmup=True):
+            qsa_top_k=None, llama_args=None, warmup=True, devices='0,1',
+            expert_residency=None, expert_cache_mib=None, ngram_residency=None):
     enforce_context(context)
     if preset not in PRESETS:
         raise ValueError(f'Unknown preset {preset}; choose from {sorted(PRESETS)}')
@@ -150,11 +152,15 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
     spec = models[chosen_model]
     resolved_kv = kv or _select_by_context(base['kv_by_ctx'], context, 'int8')
     enforce_sm75_kv(resolved_kv)
-    resolved_split = split or base['split']
+    device_ids = [part.strip() for part in str(devices).split(',') if part.strip()]
+    if not device_ids or any(not part.isdigit() for part in device_ids):
+        raise ValueError(f'Invalid CUDA device list: {devices!r}')
+    resolved_devices = ','.join(device_ids)
+    resolved_split = 'single' if len(device_ids) == 1 else (split or base['split'])
     resolved_spec = spec_type or base['spec_type']
     resolved_draft = base['draft'] if draft is None else int(draft)
     resolved_min_p = base['draft_min_p'] if draft_min_p is None else float(draft_min_p)
-    resolved_tsplit = (
+    resolved_tsplit = 'auto' if len(device_ids) == 1 else (
         tensor_split
         if tensor_split is not None
         else (
@@ -177,6 +183,7 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
         'preset': preset,
         'host': host,
         'port': int(port),
+        'devices': resolved_devices,
         'served_model_name': served_model_name,
         'split': resolved_split,
         'tensor_split': resolved_tsplit,
@@ -200,6 +207,16 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
         profile['ubatch'] = resolved_ubatch
     if resolved_draft > 0:
         profile['draft_min_p'] = resolved_min_p
+    if expert_residency:
+        if expert_residency not in ('device', 'host', 'disk'):
+            raise ValueError(f'Unsupported expert residency: {expert_residency}')
+        profile['expert_residency'] = expert_residency
+    if expert_cache_mib is not None:
+        profile['expert_cache_mib'] = int(expert_cache_mib)
+    if ngram_residency:
+        if ngram_residency not in ('ram', 'disk'):
+            raise ValueError(f'Unsupported ngram residency: {ngram_residency}')
+        profile['ngram_residency'] = ngram_residency
     if resolved_load_mode:
         profile['load_mode'] = str(resolved_load_mode)
     if resolved_lazy_mode:
@@ -222,7 +239,8 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
         profile['extra_args'] = extra_args
     env = dict(base.get('env') or {})
     t4_profile = config_path('t4-device-profile.json', root)
-    if spec['engine'] == 'ninfer' and t4_profile.is_file() and 'NINFER_DEVICE_PROFILES' not in os.environ:
+    if (spec['engine'] == 'ninfer' and t4_profile.is_file()
+            and 'NINFER_DEVICE_PROFILES' not in os.environ and not has_non_sm75_gpu()):
         env.setdefault('NINFER_DEVICE_PROFILES', str(t4_profile))
     if qsa_top_blocks is not None:
         env['NINFER_QSA_TOP_BLOCKS'] = str(int(qsa_top_blocks))
@@ -590,6 +608,12 @@ def main(*, kaggle=False):
     p.add_argument('--no-prefix-reuse', action='store_true', help='Disable KV prefix reuse across turns')
     p.add_argument('--vision-residency', choices=['overlay', 'resident', 'cpu'], default='overlay')
     p.add_argument('--no-vision', action='store_true')
+    p.add_argument('--devices', default='0,1', help='CUDA devices, e.g. 0,1 on Kaggle T4 x2 or 0 on Colab')
+    p.add_argument('--expert-residency', choices=['device', 'host', 'disk'],
+                   help='MoE expert placement; use disk on a GPU smaller than the model (e.g. Colab T4)')
+    p.add_argument('--expert-cache-mib', type=int, help='GPU expert cache size for host/disk residency')
+    p.add_argument('--ngram-residency', choices=['ram', 'disk'],
+                   help='n-gram table in host RAM (default) or read from its file')
     p.add_argument('--host', default='127.0.0.1', help='Bind host (default 127.0.0.1)')
     p.add_argument('--port', type=int, default=8080, help='Bind port (default 8080; 0 picks a free port)')
     p.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME,
@@ -638,6 +662,8 @@ def main(*, kaggle=False):
         spec_draft_p_split=args.spec_draft_p_split, spec_draft_sampling=args.spec_draft_sampling,
         spec_draft_ubatch=args.spec_draft_ubatch, draft_kv=args.draft_kv,
         qsa_top_k=args.qsa_top_k, llama_args=args.llama_arg, warmup=not args.no_warmup,
+        devices=args.devices, expert_residency=args.expert_residency,
+        expert_cache_mib=args.expert_cache_mib, ngram_residency=args.ngram_residency,
     )
     if args.binary:
         binary = args.binary.resolve()

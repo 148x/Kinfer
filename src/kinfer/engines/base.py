@@ -1,4 +1,5 @@
 """Shared hardware checks, artifact verification, and managed server lifecycle."""
+from functools import lru_cache
 import glob
 import importlib.metadata
 import json
@@ -46,6 +47,61 @@ def probe_peer_access(library):
         'directions': json.loads(result.stdout) if result.returncode == 0 else None,
         'error': result.stderr if result.returncode else None,
     }
+
+
+@lru_cache(maxsize=1)
+def gpu_compute_capabilities():
+    """Return detected CUDA compute capabilities (e.g. 7.5 for T4, 8.0 for A100)."""
+    def query(columns):
+        try:
+            result = subprocess.run(
+                ['nvidia-smi', f'--query-gpu={columns}', '--format=csv,noheader'],
+                capture_output=True, text=True, timeout=15,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+        if result.returncode != 0:
+            return []
+        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+    caps = []
+    for line in query('name,compute_cap'):
+        parts = [part.strip() for part in line.split(',')]
+        if len(parts) < 2:
+            continue
+        try:
+            caps.append(float(parts[1]))
+        except ValueError:
+            continue
+    if caps:
+        return tuple(caps)
+
+    name_caps = (
+        ('t4', 7.5), ('v100', 7.0), ('p100', 6.0), ('p40', 6.1),
+        ('a100', 8.0), ('a10', 8.6), ('a40', 8.6), ('a6000', 8.6),
+        ('l40', 8.9), ('l4', 8.9), ('4090', 8.9), ('4080', 8.9),
+        ('3090', 8.6), ('3080', 8.6), ('h100', 9.0), ('h200', 9.0),
+    )
+    for line in query('name'):
+        low = line.lower()
+        for token, cap in name_caps:
+            if token in low:
+                caps.append(cap)
+                break
+    return tuple(caps)
+
+
+def has_non_sm75_gpu():
+    """True when a detected GPU cannot run the SM75-only fork binary."""
+    caps = gpu_compute_capabilities()
+    return bool(caps) and any(cap != 7.5 for cap in caps)
+
+
+def ninfer_cuda_architectures():
+    caps = sorted(set(gpu_compute_capabilities()))
+    if not caps:
+        return '75'
+    return ';'.join(f'{int(round(cap * 10))}' for cap in caps)
 
 
 def environment(output, require_dual_t4=True):
@@ -327,7 +383,7 @@ class BaseServer:
 
     def build_env(self):
         env = dict(os.environ)
-        env['CUDA_VISIBLE_DEVICES'] = '0,1'
+        env['CUDA_VISIBLE_DEVICES'] = str(self.profile.get('devices') or '0,1')
         bin_dir = str(self.binary.parent.resolve())
         existing = env.get('LD_LIBRARY_PATH', '')
         env['LD_LIBRARY_PATH'] = f'{bin_dir}:{existing}' if existing else bin_dir

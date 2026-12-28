@@ -285,6 +285,41 @@ def test_manual_kaggle_notebook_packages_interactive_cell(tmp_path, monkeypatch)
     assert _mounted_dataset_root('owner/slug') == tmp_path
 
 
+def test_colab_notebook_and_single_gpu_profile(tmp_path, monkeypatch):
+    from kinfer.package import colab_notebook_code, package_notebook
+
+    code = colab_notebook_code(ROOT, preset='quality-swift', context=65536)
+    assert "'--devices', '0'" in code
+    assert "'--tunnel'" in code and "'--dataset'" not in code
+    assert 'expert-residency' in code and 'ngram-residency' in code
+    assert 'A100 40GB' in code and 'disk expert offload' in code
+    compile(code, 'colab-cell.py', 'exec')
+
+    info = package_notebook(ROOT, destination=tmp_path / 'colab.ipynb',
+                            preset='quality-swift', context=65536, platform='colab')
+    assert info['platform'] == 'colab' and info['dataset'] is None
+    nb = json.loads(Path(info['destination']).read_text(encoding='utf-8'))
+    assert "main(kaggle=True)" in ''.join(nb['cells'][1]['source'])
+
+    monkeypatch.setattr('kinfer.engines.base.gpu_compute_capabilities', lambda: (8.0,))
+    protocol = read_json(config_path('protocol.json'))
+    _, _, profile, _ = resolve(
+        ROOT, preset='quality-swift', context=65536, devices='0',
+        expert_residency='disk', ngram_residency='disk',
+    )
+    assert profile['devices'] == '0' and profile['split'] == 'single'
+    assert profile['tensor_split'] == 'auto'
+    assert profile['expert_residency'] == 'disk' and profile['ngram_residency'] == 'disk'
+    assert 'NINFER_DEVICE_PROFILES' not in profile['env']
+    bundle = {'model': tmp_path / 'm.ninfer', 'engram': tmp_path / 'e.ninfer', 'mmproj': None}
+    srv = create_server('ninfer', tmp_path / 'ninfer-serve', bundle, profile, protocol, tmp_path / 'out')
+    assert srv.args[srv.args.index('--devices') + 1] == '0'
+    assert '--tensor-parallel' not in srv.args
+    assert srv.args[srv.args.index('--expert-residency') + 1] == 'disk'
+    assert srv.args[srv.args.index('--ngram-residency') + 1] == 'disk'
+    assert srv.build_env()['CUDA_VISIBLE_DEVICES'] == '0'
+
+
 def test_import_runtime_archive_prefers_sm75_fork(tmp_path):
     import hashlib
     import tarfile

@@ -10,7 +10,10 @@ import tempfile
 import urllib.request
 
 from ..common import DEFAULT_SERVED_MODEL_NAME, command, config_path, enforce_sm75_kv, event, sha256_file, write_json
-from .base import BaseServer, checkout, cuda_driver_options, download_hf_file, import_runtime_archive, safe_extract_tar
+from .base import (
+    BaseServer, checkout, cuda_driver_options, download_hf_file, has_non_sm75_gpu,
+    import_runtime_archive, ninfer_cuda_architectures, safe_extract_tar,
+)
 
 
 ALLOWED_KV = ('fp16', 'int8', 'k8v4', 'rk8v4', 'rk4v4', 'rk4v4-e8')
@@ -73,7 +76,8 @@ def _try_prebuilt_archive(prebuilt, source_meta, mode_label, install_subdir, scr
             staging = Path(tempfile.mkdtemp(prefix='extracted-', dir=str(install_dir)))
             try:
                 if '.tar.zst' in str(prebuilt['url']):
-                    if not shutil.which('zstd') and Path('/kaggle/working').exists() and hasattr(os, 'geteuid') and os.geteuid() == 0:
+                    if (not shutil.which('zstd') and shutil.which('apt-get')
+                            and hasattr(os, 'geteuid') and os.geteuid() == 0):
                         command(['apt-get', 'update', '-qq'], Path(output) / f'{install_subdir}.log', timeout=180)
                         command(['apt-get', 'install', '-y', '--no-install-recommends', 'zstd'],
                                 Path(output) / f'{install_subdir}.log', timeout=180)
@@ -128,7 +132,7 @@ def _ensure_ninfer_system_deps(source, log):
     has_zlib = bool(shutil.which('pkg-config')) and subprocess.run(
         ['pkg-config', '--exists', 'zlib']).returncode == 0
     if not (all(shutil.which(b) for b in needed_bins) and has_zlib):
-        if Path('/kaggle/working').exists() and hasattr(os, 'geteuid') and os.geteuid() == 0:
+        if shutil.which('apt-get') and hasattr(os, 'geteuid') and os.geteuid() == 0:
             event('build_stage', engine='ninfer', stage='apt_install_deps')
             command(['apt-get', 'update', '-qq'], log, timeout=300)
             command(['apt-get', 'install', '-y', '--no-install-recommends',
@@ -153,28 +157,31 @@ def build_ninfer(protocol, scratch, output, export=False, patch_file=None, sourc
         spec['revision'] = source_revision
     scratch, output = Path(scratch), Path(output)
     if not patch_file:
-        accepted = []
-        if fork.get('revision'):
-            accepted.append(fork['revision'])
-        if spec.get('revision') not in accepted:
-            accepted.append(spec['revision'])
-        try:
-            imported = import_runtime_archive(
-                'ninfer', 'ninfer-runtime-artifact.json', 'ninfer-runtime.tar.gz',
-                'runtime-ninfer/build/apps/ninfer-serve', spec, scratch, output,
-                accepted_revisions=accepted, dataset=protocol.get('serve_dataset'),
+        if has_non_sm75_gpu():
+            event('runtime_arch_skip_sm75_fork', detected='non_sm75')
+        else:
+            accepted = []
+            if fork.get('revision'):
+                accepted.append(fork['revision'])
+            if spec.get('revision') not in accepted:
+                accepted.append(spec['revision'])
+            try:
+                imported = import_runtime_archive(
+                    'ninfer', 'ninfer-runtime-artifact.json', 'ninfer-runtime.tar.gz',
+                    'runtime-ninfer/build/apps/ninfer-serve', spec, scratch, output,
+                    accepted_revisions=accepted, dataset=protocol.get('serve_dataset'),
+                )
+            except RuntimeError as exc:
+                event('dataset_runtime_skipped', engine='ninfer', reason=str(exc))
+                imported = None
+            if imported is not None:
+                return imported
+            fork_prebuilt = _try_prebuilt_archive(
+                fork.get('prebuilt'), {**spec, 'revision': fork.get('revision', spec.get('revision'))},
+                'sm75_fork_prebuilt', 'runtime-ninfer-sm75-fork', scratch, output,
             )
-        except RuntimeError as exc:
-            event('dataset_runtime_skipped', engine='ninfer', reason=str(exc))
-            imported = None
-        if imported is not None:
-            return imported
-        fork_prebuilt = _try_prebuilt_archive(
-            fork.get('prebuilt'), {**spec, 'revision': fork.get('revision', spec.get('revision'))},
-            'sm75_fork_prebuilt', 'runtime-ninfer-sm75-fork', scratch, output,
-        )
-        if fork_prebuilt is not None:
-            return fork_prebuilt
+            if fork_prebuilt is not None:
+                return fork_prebuilt
         prebuilt = _try_prebuilt_ninfer(spec, scratch, output)
         if prebuilt is not None:
             return prebuilt
@@ -193,7 +200,7 @@ def build_ninfer(protocol, scratch, output, export=False, patch_file=None, sourc
         command([
             'cmake', '-S', source, '-B', source / 'build', '-G', 'Ninja',
             '-DCMAKE_BUILD_TYPE=Release',
-            '-DCMAKE_CUDA_ARCHITECTURES=75',
+            f'-DCMAKE_CUDA_ARCHITECTURES={ninfer_cuda_architectures()}',
             '-DNINFER_BUILD_APPS=ON',
             '-DNINFER_BUILD_BENCHMARKS=OFF',
             '-DBUILD_TESTING=OFF',
@@ -296,8 +303,14 @@ class NinferServer(BaseServer):
         if kv not in ALLOWED_KV:
             raise ValueError(f'Unsupported NInfer SM75 KV dtype: {kv}')
         split = profile.get('split', 'layer')
-        if split not in ('layer', 'tensor'):
+        if split not in ('layer', 'tensor', 'single'):
             raise ValueError(f'Unsupported NInfer split mode: {split}')
+        devices = str(profile.get('devices') or '0,1')
+        device_ids = [part.strip() for part in devices.split(',') if part.strip()]
+        if not device_ids:
+            raise ValueError('NInfer requires at least one CUDA device')
+        if len(device_ids) == 1 and split == 'tensor':
+            split = 'single'
         host = str(profile.get('host', '127.0.0.1'))
         port = int(profile.get('port', 8080)) or 8080
         args = [
@@ -306,7 +319,7 @@ class NinferServer(BaseServer):
             '--model-id', str(profile.get('served_model_name', DEFAULT_SERVED_MODEL_NAME)),
             '--host', host,
             '--port', str(port),
-            '--devices', '0,1',
+            '--devices', ','.join(device_ids),
             '--ngram-table', str(bundle['engram']),
             '--ngram-residency', profile.get('ngram_residency', 'ram'),
             '--max-context', str(self.context_tokens),
@@ -314,6 +327,10 @@ class NinferServer(BaseServer):
             '--kv-dtype', kv,
             '--max-concurrency', '1',
         ]
+        if profile.get('expert_residency'):
+            args += ['--expert-residency', str(profile['expert_residency'])]
+        if profile.get('expert_cache_mib') is not None:
+            args += ['--expert-cache-mib', str(int(profile['expert_cache_mib']))]
         probe_host = '127.0.0.1' if host in ('0.0.0.0', '::', '') else host
         self.base = f'http://{probe_host}:{port}'
         if profile.get('ubatch'):

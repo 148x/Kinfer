@@ -202,23 +202,114 @@ main(kaggle=True)
 '''
 
 
-def package_notebook(root=None, destination='kinfer-manual.ipynb', preset='quality',
-                     context=131072, served_model_name=DEFAULT_SERVED_MODEL_NAME, max_hours=0.0):
-    """Write an interactive Kaggle editor notebook that prints a `kinfer attach` command."""
-    destination = Path(destination)
-    code = manual_notebook_code(root, preset=preset, context=context,
-                                served_model_name=served_model_name, max_hours=max_hours)
-    protocol = read_json(config_path('protocol.json', root))
+def colab_notebook_code(root=None, preset='quality', context=65536,
+                        served_model_name=DEFAULT_SERVED_MODEL_NAME, max_hours=0.0,
+                        clone_url='https://github.com/148x/Kinfer.git'):
+    """Return a paste-ready Google Colab cell that serves on GPU 0 and prints `kinfer attach`."""
+    enforce_context(context)
     from .serve import PRESETS as SERVE_PRESETS
     models = read_json(config_path('models.json', root))
     preset_model = (SERVE_PRESETS.get(preset) or {}).get('model')
-    spec = models.get(preset_model) or {}
+    if not preset_model or preset_model not in models:
+        raise ValueError(f'Unknown serve preset: {preset}')
+    spec = models[preset_model]
     engine = spec.get('engine', 'ninfer')
-    dataset_ref = protocol.get('serve_dataset') if engine == 'ninfer' else spec.get('kaggle_dataset')
-    if spec.get('dataset_bundled') is False:
-        dataset_ref = None
-    dataset_slug = '/'.join(str(dataset_ref).split('/')[:2]) if dataset_ref else ''
-    markdown = f'''# Kinfer manual server ({preset})
+    serve_argv = [
+        'kinfer.serve', '--root', '/tmp/kinfer-source', '--preset', preset,
+        '--context', str(int(context)), '--served-model-name', served_model_name,
+        '--host', '127.0.0.1', '--port', '0', '--devices', '0', '--tunnel',
+        '--scratch', '/tmp/kinfer-serve', '--output', '/content/kinfer-serve-out',
+    ]
+    if max_hours and float(max_hours) > 0:
+        serve_argv += ['--max-hours', str(float(max_hours))]
+    minimum_mib = int((spec.get('model', {}).get('size') or 0) / (1024 ** 2))
+    return f'''# Kinfer manual interactive server for Google Colab.
+# GPU: A100 40GB recommended; L4 24GB works at 64K context; free T4 16GB uses disk expert offload.
+import os, pathlib, re, shutil, subprocess, sys, time
+
+gpu = subprocess.run(
+    ['nvidia-smi', '--query-gpu=name,memory.total', '--format=csv,noheader'],
+    capture_output=True, text=True,
+)
+gpu_lines = [line.strip() for line in gpu.stdout.splitlines() if line.strip()]
+if gpu.returncode != 0 or not gpu_lines:
+    raise RuntimeError('No GPU detected. In Colab choose Runtime -> Change runtime type -> GPU.')
+print('GPU:', '; '.join(gpu_lines), flush=True)
+vram_mib = [int(value) for value in re.findall(r'(\\d+)\\s*MiB', gpu.stdout)]
+minimum_mib = {minimum_mib}
+engine = {engine!r}
+small_gpu = bool(vram_mib) and max(vram_mib) < minimum_mib
+if small_gpu and engine != 'ninfer':
+    raise RuntimeError(
+        f"GPU has {{max(vram_mib)}} MiB VRAM; preset {preset!r} needs about {{minimum_mib}} MiB. "
+        "Use Colab Pro A100 40GB or L4 24GB, or choose an NInfer preset."
+    )
+if small_gpu:
+    print(
+        f'VRAM {{max(vram_mib)}} MiB < model {{minimum_mib}} MiB: routing MoE experts through disk. '
+        'This works on a free T4 but decodes much slower than Kaggle T4 x2.',
+        flush=True,
+    )
+
+root = pathlib.Path('/tmp/kinfer-source')
+if not (root / 'src/kinfer/serve.py').is_file():
+    shutil.rmtree(root, ignore_errors=True)
+    subprocess.run(['git', 'clone', '--depth', '1', {clone_url!r}, str(root)], check=True)
+else:
+    subprocess.run(['git', '-C', str(root), 'pull', '--ff-only'], check=True)
+
+out = pathlib.Path('/content/kinfer-serve-out')
+out.mkdir(parents=True, exist_ok=True)
+# Clear stale child processes from an earlier cell run so the new server can bind and use GPU.
+for stale in ('ninfer-serve', 'llama-server', 'cloudflared'):
+    subprocess.run(['pkill', '-f', stale], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+time.sleep(1)
+os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
+os.environ['HF_HUB_DOWNLOAD_TIMEOUT'] = '60'
+os.environ['TOKENIZERS_PARALLELISM'] = 'false'
+os.environ.pop('KINFER_API_KEY', None)
+sys.path.insert(0, str(root / 'src'))
+sys.argv = {serve_argv!r}
+if small_gpu:
+    sys.argv += ['--expert-residency', 'disk', '--ngram-residency', 'disk']
+from kinfer.serve import main
+main(kaggle=True)
+'''
+
+
+def package_notebook(root=None, destination='kinfer-manual.ipynb', preset='quality',
+                     context=131072, served_model_name=DEFAULT_SERVED_MODEL_NAME, max_hours=0.0,
+                     platform='kaggle'):
+    """Write an interactive Kaggle or Google Colab notebook that prints a `kinfer attach` command."""
+    destination = Path(destination)
+    if platform not in ('kaggle', 'colab'):
+        raise ValueError(f'Unknown notebook platform: {platform}')
+    if platform == 'colab':
+        code = colab_notebook_code(root, preset=preset, context=context,
+                                   served_model_name=served_model_name, max_hours=max_hours)
+        dataset_slug = ''
+        markdown = f'''# Kinfer manual server for Google Colab ({preset})
+
+1. Open <https://colab.research.google.com/> and import this notebook.
+2. Set **Runtime -> Change runtime type -> GPU**. Use **A100 40GB** (recommended) or **L4 24GB** with `64K` context. Free `T4` (`16 GB`) enables disk expert offload automatically (slower). TPU is not supported.
+3. Click **Run All**. Wait until the output prints `COPY THIS COMMAND INTO YOUR LOCAL TERMINAL`.
+4. Copy that `kinfer attach ...` command into your local terminal. It saves the live session and syncs OpenCode.
+5. Keep this Colab tab open while using the model. The model downloads fresh each runtime because `/tmp` resets.
+'''
+    else:
+        code = manual_notebook_code(root, preset=preset, context=context,
+                                    served_model_name=served_model_name, max_hours=max_hours)
+        protocol = read_json(config_path('protocol.json', root))
+        from .serve import PRESETS as SERVE_PRESETS
+        models = read_json(config_path('models.json', root))
+        preset_model = (SERVE_PRESETS.get(preset) or {}).get('model')
+        spec = models.get(preset_model) or {}
+        engine = spec.get('engine', 'ninfer')
+        dataset_ref = protocol.get('serve_dataset') if engine == 'ninfer' else spec.get('kaggle_dataset')
+        if spec.get('dataset_bundled') is False:
+            dataset_ref = None
+        dataset_slug = '/'.join(str(dataset_ref).split('/')[:2]) if dataset_ref else ''
+        markdown = f'''# Kinfer manual server ({preset})
 
 1. Set **Accelerator** to `GPU T4 x2` and turn **Internet** on.
 2. Add the private dataset `{dataset_slug}` as notebook input (**Add Input**).
@@ -251,7 +342,7 @@ def package_notebook(root=None, destination='kinfer-manual.ipynb', preset='quali
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(notebook, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
     return {'destination': str(destination), 'preset': preset, 'context': context,
-            'dataset': dataset_slug, 'code': code}
+            'dataset': dataset_slug or None, 'platform': platform, 'code': code}
 
 
 def package(root, job_id, destination, slug_override=None, title_override=None):

@@ -75,6 +75,17 @@ kinfer status
 kinfer stop
 ```
 
+### Google Colab (single GPU)
+
+Colab is CUDA-only; TPU runtimes (`v5e-1`) are not supported by the NInfer CUDA runtime. Generate an interactive Colab notebook or paste-ready cell:
+
+```sh
+kinfer notebook --platform colab --preset quality-swift --context 65536
+kinfer notebook --platform colab --preset quality-swift --context 65536 --print-code
+```
+
+Import the notebook at <https://colab.research.google.com/>, choose **Runtime -> Change runtime type -> GPU**, then **Run All**. On Colab **A100 40GB** or **L4 24GB**, `quality-swift` fits on the GPU. On free **T4 16GB**, the generated cell automatically enables NInfer disk expert offload (`--expert-residency disk --ngram-residency disk`) so the `20.15 GiB` model can run from disk; expect much lower throughput and no Kaggle dual-T4 speed. The cell prints the same `kinfer attach ...` command for your local terminal.
+
 Active connection details (`base_url`, `api_key`, `model = "kinfer-Qwen4-35B"`) are saved in `~/.config/kinfer/session.json` (`chmod 600`). Run `kinfer connect custom` (or **Connect client -> Custom client**) to view Base URL, API key, model name, and shell-escaped Bash/PowerShell env snippets.
 
 ## Security and privacy
