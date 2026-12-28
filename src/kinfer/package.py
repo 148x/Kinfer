@@ -171,6 +171,7 @@ if DATASET:
         except Exception as exc:
             raise RuntimeError(f'Could not download dataset {{DATASET}}: {{exc}}') from exc
         os.environ['KINFER_DATASET_ROOT'] = str(dataset_root)
+        os.environ['KINFER_DATASET_REF'] = DATASET
         print(f'Using downloaded dataset at {{dataset_root}}', flush=True)
 
 root = pathlib.Path('/tmp/kinfer-source')

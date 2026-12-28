@@ -375,7 +375,10 @@ def _stage_mounted_llamacpp_model(source, target_dir):
 def _mounted_dataset_root(dataset, inputs=Path('/kaggle/input')):
     override = os.environ.get('KINFER_DATASET_ROOT')
     if override:
-        return Path(override)
+        override_ref = os.environ.get('KINFER_DATASET_REF')
+        wanted_ref = '/'.join(str(dataset).split('/')[:2])
+        if not override_ref or override_ref == wanted_ref:
+            return Path(override)
     owner, slug = str(dataset).split('/')[:2]
     root = Path(inputs) / 'datasets' / owner / slug
     if not root.is_dir():
