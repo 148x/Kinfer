@@ -172,7 +172,8 @@ class LlamaServer(BaseServer):
             '--split-mode', str(profile.get('split_mode') or profile.get('split') or 'layer'),
             '--tensor-split', str(profile.get('tensor_split', '50,50')),
             '--override-tensor', r'per_layer_token_embd\.weight=CPU',
-            '--flash-attn', 'auto',
+            '--flash-attn', str(profile.get('flash_attn', 'on')),
+            '--fit', str(profile.get('fit', 'off')),
             '--jinja',
             '--chat-template-file', str(QWEN4_CHAT_TEMPLATE),
             '--no-webui',
@@ -180,10 +181,17 @@ class LlamaServer(BaseServer):
         cache_reuse = 256 if profile.get('prefix_reuse', True) else 0
         args += ['--cache-reuse', str(cache_reuse)]
         args += self._load_mode_args(profile)
+        args += self._lazy_mode_args(profile)
         args += self._kv_args(profile)
         args += self._speculative_args(profile)
+        if profile.get('batch'):
+            args += ['--batch-size', str(profile['batch'])]
         if profile.get('ubatch'):
             args += ['--ubatch-size', str(profile['ubatch'])]
+        if profile.get('threads'):
+            args += ['--threads', str(profile['threads'])]
+        if profile.get('threads_batch'):
+            args += ['--threads-batch', str(profile['threads_batch'])]
         if profile.get('api_key'):
             args += ['--api-key', str(profile['api_key'])]
         if profile.get('cors'):
@@ -200,6 +208,15 @@ class LlamaServer(BaseServer):
         if mode not in ('auto', 'none', 'mmap', 'mlock', 'mmap+mlock', 'dio'):
             raise ValueError(f'llama.cpp load_mode must be auto, none, mmap, mlock, mmap+mlock, or dio, got {mode}')
         return ['--load-mode', mode]
+
+    @staticmethod
+    def _lazy_mode_args(profile):
+        mode = str(profile.get('lazy_mode') or '').lower()
+        if not mode:
+            return []
+        if mode not in ('auto', 'on', 'off'):
+            raise ValueError(f'llama.cpp lazy_mode must be auto, on, or off, got {mode}')
+        return ['--lazy-mode', mode]
 
     @staticmethod
     def _kv_args(profile):
@@ -224,6 +241,22 @@ class LlamaServer(BaseServer):
         min_p = float(profile.get('draft_min_p') or 0.0)
         if min_p > 0:
             args += ['--spec-draft-p-min', str(min_p)]
+        if profile.get('spec_draft_n_min') is not None:
+            args += ['--spec-draft-n-min', str(int(profile['spec_draft_n_min']))]
+        if profile.get('spec_draft_p_split') is not None:
+            args += ['--spec-draft-p-split', str(float(profile['spec_draft_p_split']))]
+        if profile.get('spec_draft_sampling'):
+            sampling = str(profile['spec_draft_sampling'])
+            if sampling not in ('greedy', 'probabilistic'):
+                raise ValueError(f'llama.cpp draft sampling must be greedy or probabilistic, got {sampling}')
+            args += ['--spec-draft-sampling', sampling]
+        if profile.get('spec_draft_ubatch'):
+            args += ['--spec-draft-n-ubatch', str(int(profile['spec_draft_ubatch']))]
+        draft_kv = str(profile.get('draft_kv') or '').lower()
+        if draft_kv in ('int8', 'q8_0'):
+            args += ['--spec-draft-type-k', 'q8_0', '--spec-draft-type-v', 'q8_0']
+        elif draft_kv and draft_kv not in ('fp16', 'f16'):
+            raise ValueError(f'llama.cpp draft KV cache supports fp16 or int8, got {draft_kv}')
         return args
 
     def build_env(self):

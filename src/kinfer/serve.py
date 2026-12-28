@@ -24,6 +24,7 @@ from .common import (
     event,
     read_json,
     redact_args,
+    request_json,
     sha256_file,
     write_json,
     write_private_text,
@@ -61,6 +62,12 @@ PRESETS = {
         'tp_prompt_partials': 'bf16',
         'ubatch_by_ctx': {65536: 512, 131072: 512, 262144: 512},
         'kv_by_ctx': {65536: 'int8', 131072: 'int8', 262144: 'int8'},
+        'load_mode': 'none',
+        'lazy_mode': 'off',
+        'flash_attn': 'on',
+        'fit': 'off',
+        'spec_draft_ubatch': 128,
+        'warmup': True,
         'extra_args': [],
         'env': {},
     },
@@ -95,7 +102,10 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
             tp_prompt_partials=None, qsa_top_blocks=None, prefix_reuse=True, vision=True,
             vision_residency='overlay', host='127.0.0.1', port=8080,
             served_model_name=DEFAULT_SERVED_MODEL_NAME, api_key=None, cors=False,
-            load_mode=None):
+            load_mode=None, lazy_mode=None, batch=None, threads=None, threads_batch=None,
+            flash_attn=None, fit=None, spec_draft_n_min=None, spec_draft_p_split=None,
+            spec_draft_sampling=None, spec_draft_ubatch=None, draft_kv=None,
+            qsa_top_k=None, llama_args=None, warmup=True):
     enforce_context(context)
     if preset not in PRESETS:
         raise ValueError(f'Unknown preset {preset}; choose from {sorted(PRESETS)}')
@@ -125,6 +135,10 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
     resolved_lookup = base['lookup_ngram'] if lookup_ngram is None else int(lookup_ngram)
     resolved_lookup_tokens = base['lookup_draft_tokens'] if lookup_draft_tokens is None else int(lookup_draft_tokens)
     resolved_partials = tp_prompt_partials or base['tp_prompt_partials']
+    resolved_load_mode = load_mode if load_mode is not None else base.get('load_mode')
+    resolved_lazy_mode = lazy_mode if lazy_mode is not None else base.get('lazy_mode')
+    resolved_flash = flash_attn if flash_attn is not None else base.get('flash_attn', 'on')
+    resolved_fit = fit if fit is not None else base.get('fit', 'off')
 
     profile = {
         'id': f'serve-{preset}-{chosen_model}-{resolved_kv}-{resolved_spec}d{resolved_draft}',
@@ -142,6 +156,9 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
         'vision_residency': vision_residency,
         'tp_prompt_partials': resolved_partials,
         'prefix_reuse': bool(prefix_reuse),
+        'flash_attn': str(resolved_flash),
+        'fit': str(resolved_fit),
+        'warmup': bool(warmup and spec['engine'] == 'llamacpp'),
     }
     if api_key:
         profile['api_key'] = str(api_key)
@@ -151,8 +168,20 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
         profile['ubatch'] = resolved_ubatch
     if resolved_draft > 0:
         profile['draft_min_p'] = resolved_min_p
-    if load_mode:
-        profile['load_mode'] = str(load_mode)
+    if resolved_load_mode:
+        profile['load_mode'] = str(resolved_load_mode)
+    if resolved_lazy_mode:
+        profile['lazy_mode'] = str(resolved_lazy_mode)
+    for key, value in (
+        ('batch', batch), ('threads', threads), ('threads_batch', threads_batch),
+        ('spec_draft_n_min', spec_draft_n_min), ('spec_draft_p_split', spec_draft_p_split),
+        ('spec_draft_sampling', spec_draft_sampling), ('spec_draft_ubatch', spec_draft_ubatch),
+        ('draft_kv', draft_kv),
+    ):
+        if value is None and key == 'spec_draft_ubatch':
+            value = base.get('spec_draft_ubatch')
+        if value is not None:
+            profile[key] = value
     if resolved_lookup > 0:
         profile['lookup_ngram'] = resolved_lookup
         profile['lookup_draft_tokens'] = resolved_lookup_tokens
@@ -167,8 +196,13 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
         env['NINFER_QSA_TOP_BLOCKS'] = str(int(qsa_top_blocks))
     if env:
         profile['env'] = env
-    if spec.get('llama_args'):
-        profile['llama_args'] = list(spec['llama_args'])
+    merged_llama_args = list(spec.get('llama_args') or [])
+    if qsa_top_k is not None:
+        merged_llama_args += ['--override-kv', f'qwen4exp.attention.indexer.top_k=int:{int(qsa_top_k)}']
+    if llama_args:
+        merged_llama_args += [str(x) for x in llama_args]
+    if merged_llama_args:
+        profile['llama_args'] = merged_llama_args
     return spec['engine'], spec, profile, protocol
 
 
@@ -455,6 +489,34 @@ def _prefetch_bundle(bundle, marker=None, cancel=None, workers=80, chunk=8 << 20
     warm(bundle['engram'])
 
 
+def warmup_server(server, profile, timeout=180):
+    """Send one tiny completion so CUDA graphs and lazy model paths are hot before traffic."""
+    if not profile.get('warmup', True):
+        return None
+    body = {
+        'model': profile.get('served_model_name', DEFAULT_SERVED_MODEL_NAME),
+        'messages': [{'role': 'user', 'content': 'Reply with OK.'}],
+        'max_tokens': 8,
+        'temperature': 0.0,
+        'cache_prompt': False,
+        'stream': False,
+        'chat_template_kwargs': {'enable_thinking': False, 'reasoning_effort': 'off'},
+    }
+    started = time.monotonic()
+    ok = False
+    error = None
+    try:
+        headers = server.auth_headers() if hasattr(server, 'auth_headers') else {}
+        request_json(server.base + '/v1/chat/completions', body, timeout=timeout, headers=headers)
+        ok = True
+    except Exception as exc:
+        error = str(exc)[:300]
+    elapsed = round(time.monotonic() - started, 3)
+    event('server_warmup', engine=getattr(server, 'engine', 'unknown'), profile=profile.get('id'),
+          elapsed_s=elapsed, ok=ok, **({'error': error} if error else {}))
+    return ok
+
+
 def main(*, kaggle=False):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--preset', choices=sorted(PRESETS), default='quality',
@@ -467,10 +529,25 @@ def main(*, kaggle=False):
     p.add_argument('--kv', help='KV cache dtype (fp16, int8, k8v4, rk8v4, rk4v4, rk4v4-e8)')
     p.add_argument('--load-mode', choices=['auto', 'none', 'mmap', 'mlock', 'mmap+mlock', 'dio'],
                    help='llama.cpp model load mode')
+    p.add_argument('--lazy-mode', choices=['auto', 'on', 'off'],
+                   help='llama.cpp lazy tensor loading (off keeps PLE resident in host RAM)')
+    p.add_argument('--flash-attn', choices=['auto', 'on', 'off'], help='llama.cpp flash attention mode')
+    p.add_argument('--fit', choices=['on', 'off'], help='llama.cpp --fit setting')
     p.add_argument('--spec', choices=['none', 'mtp', 'dflash2'])
     p.add_argument('--draft', type=int)
     p.add_argument('--draft-min-p', type=float)
+    p.add_argument('--draft-kv', choices=['fp16', 'int8', 'q8_0'], help='MTP draft KV cache dtype')
+    p.add_argument('--spec-draft-n-min', type=int)
+    p.add_argument('--spec-draft-p-split', type=float)
+    p.add_argument('--spec-draft-sampling', choices=['greedy', 'probabilistic'])
+    p.add_argument('--spec-draft-ubatch', type=int)
+    p.add_argument('--batch', '--batch-size', dest='batch', type=int)
     p.add_argument('--ubatch', type=int)
+    p.add_argument('--threads', type=int)
+    p.add_argument('--threads-batch', type=int)
+    p.add_argument('--qsa-top-k', type=int, help='llama.cpp Qwen4 QSA indexer top_k override')
+    p.add_argument('--llama-arg', action='append', default=[], help='Extra llama.cpp argument (repeatable)')
+    p.add_argument('--no-warmup', action='store_true', help='Skip post-load warmup completion')
     p.add_argument('--lookup-ngram', type=int, help='0 disables context lookup; e.g. 8 for copy/edit tasks')
     p.add_argument('--lookup-draft-tokens', type=int, help='Draft length for context lookup (default 7)')
     p.add_argument('--tp-prompt-partials', choices=['bf16', 'fp32'], help='TP prompt partial dtype (default bf16)')
@@ -520,7 +597,12 @@ def main(*, kaggle=False):
         prefix_reuse=not args.no_prefix_reuse,
         vision=not args.no_vision, vision_residency=args.vision_residency,
         host=args.host, port=args.port, served_model_name=args.served_model_name,
-        api_key=api_key, cors=cors, load_mode=args.load_mode,
+        api_key=api_key, cors=cors, load_mode=args.load_mode, lazy_mode=args.lazy_mode,
+        batch=args.batch, threads=args.threads, threads_batch=args.threads_batch,
+        flash_attn=args.flash_attn, fit=args.fit, spec_draft_n_min=args.spec_draft_n_min,
+        spec_draft_p_split=args.spec_draft_p_split, spec_draft_sampling=args.spec_draft_sampling,
+        spec_draft_ubatch=args.spec_draft_ubatch, draft_kv=args.draft_kv,
+        qsa_top_k=args.qsa_top_k, llama_args=args.llama_arg, warmup=not args.no_warmup,
     )
     if args.binary:
         binary = args.binary.resolve()
@@ -683,6 +765,7 @@ def main(*, kaggle=False):
             prefetch_stop.set()
             if check is not None:
                 check.result()
+            warmup_server(server, profile)
             event('serving_ready', engine=engine, preset=args.preset,
                   model=profile['served_model_name'], context=args.context,
                   vision=not args.no_vision, auth_required=bool(api_key),

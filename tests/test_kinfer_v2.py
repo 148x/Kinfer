@@ -99,6 +99,11 @@ def test_llamacpp_server_uses_qwen4_chat_template(tmp_path):
     assert srv.args[srv.args.index('--cache-type-v') + 1] == 'q8_0'
     assert srv.args[srv.args.index('--spec-type') + 1] == 'draft-mtp'
     assert srv.args[srv.args.index('--spec-draft-n-max') + 1] == '3'
+    assert srv.args[srv.args.index('--load-mode') + 1] == 'none'
+    assert srv.args[srv.args.index('--lazy-mode') + 1] == 'off'
+    assert srv.args[srv.args.index('--fit') + 1] == 'off'
+    assert srv.args[srv.args.index('--flash-attn') + 1] == 'on'
+    assert srv.args[srv.args.index('--spec-draft-n-ubatch') + 1] == '128'
     assert '--spec-draft-p-min' not in srv.args
 
     fp16_profile = {**profile, 'kv': 'fp16', 'spec_type': 'mtp', 'draft': 0, 'load_mode': 'none'}
@@ -116,6 +121,16 @@ def test_llamacpp_server_uses_qwen4_chat_template(tmp_path):
     with pytest.raises(ValueError, match='load_mode must be'):
         create_server('llamacpp', tmp_path / 'llama-server', {'model': tmp_path / 'model.gguf'},
                       {**profile, 'load_mode': 'teleport'}, protocol, tmp_path / 'out')
+    _, _, tuned_profile, _ = resolve(ROOT, preset='quality', context=131072, qsa_top_k=1024,
+                                     spec_draft_sampling='probabilistic', spec_draft_p_split=0.2,
+                                     draft_kv='q8_0', batch=4096, threads=4, threads_batch=4)
+    tuned_srv = create_server('llamacpp', tmp_path / 'llama-server',
+                              {'model': tmp_path / 'model.gguf'}, tuned_profile, protocol, tmp_path / 'out')
+    assert tuned_srv.args[tuned_srv.args.index('--batch-size') + 1] == '4096'
+    assert tuned_srv.args[tuned_srv.args.index('--threads') + 1] == '4'
+    assert tuned_srv.args[tuned_srv.args.index('--spec-draft-sampling') + 1] == 'probabilistic'
+    assert tuned_srv.args[tuned_srv.args.index('--spec-draft-type-k') + 1] == 'q8_0'
+    assert 'qwen4exp.attention.indexer.top_k=int:1024' in tuned_srv.args
 
 
 def test_vision_png_is_valid_384x256():
