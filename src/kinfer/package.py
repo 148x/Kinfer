@@ -121,6 +121,116 @@ main(kaggle=True)
     return metadata
 
 
+def manual_notebook_code(root=None, preset='quality', context=131072,
+                         served_model_name=DEFAULT_SERVED_MODEL_NAME, max_hours=0.0,
+                         clone_url='https://github.com/148x/Kinfer.git'):
+    """Return a paste-ready Kaggle notebook cell that serves interactively and prints `kinfer attach`."""
+    enforce_context(context)
+    protocol = read_json(config_path('protocol.json', root))
+    from .serve import PRESETS as SERVE_PRESETS
+    models = read_json(config_path('models.json', root))
+    preset_model = (SERVE_PRESETS.get(preset) or {}).get('model')
+    if not preset_model or preset_model not in models:
+        raise ValueError(f'Unknown serve preset: {preset}')
+    spec = models[preset_model]
+    engine = spec.get('engine', 'ninfer')
+    dataset_ref = protocol.get('serve_dataset') if engine == 'ninfer' else spec.get('kaggle_dataset')
+    dataset_slug = '/'.join(str(dataset_ref).split('/')[:2]) if dataset_ref else ''
+    serve_argv = [
+        'kinfer.serve', '--root', '/tmp/kinfer-source', '--preset', preset,
+        '--context', str(int(context)), '--served-model-name', served_model_name,
+        '--host', '127.0.0.1', '--port', '8080', '--tunnel',
+        '--scratch', '/tmp/kinfer-serve', '--output', '/kaggle/working/kinfer-serve-out',
+    ]
+    if max_hours and float(max_hours) > 0:
+        serve_argv += ['--max-hours', str(float(max_hours))]
+    if dataset_ref:
+        serve_argv += ['--dataset']
+    return f'''# Kinfer manual interactive server for Kaggle notebook editor.
+# GPU: T4 x2 · Internet: On · Add Input dataset: {dataset_slug or 'none'}
+import os, pathlib, shutil, subprocess, sys
+
+DATASET = {dataset_slug!r}
+if not pathlib.Path('/kaggle/input').exists():
+    raise RuntimeError('Open this notebook in Kaggle editor with GPU T4 x2 and Internet enabled.')
+if DATASET:
+    owner, slug = DATASET.split('/')[:2]
+    mount_ok = (
+        (pathlib.Path('/kaggle/input/datasets') / owner / slug).is_dir()
+        or (pathlib.Path('/kaggle/input') / slug).is_dir()
+    )
+    if not mount_ok:
+        raise RuntimeError(f'Add dataset {{DATASET}} in Kaggle Add Input, then Run All.')
+
+root = pathlib.Path('/tmp/kinfer-source')
+if not (root / 'src/kinfer/serve.py').is_file():
+    shutil.rmtree(root, ignore_errors=True)
+    subprocess.run(['git', 'clone', '--depth', '1', {clone_url!r}, str(root)], check=True)
+else:
+    subprocess.run(['git', '-C', str(root), 'pull', '--ff-only'], check=True)
+
+out = pathlib.Path('/kaggle/working/kinfer-serve-out')
+out.mkdir(parents=True, exist_ok=True)
+os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
+os.environ['TOKENIZERS_PARALLELISM'] = 'false'
+os.environ.pop('KINFER_API_KEY', None)
+sys.path.insert(0, str(root / 'src'))
+sys.argv = {serve_argv!r}
+from kinfer.serve import main
+main(kaggle=True)
+'''
+
+
+def package_notebook(root=None, destination='kinfer-manual.ipynb', preset='quality',
+                     context=131072, served_model_name=DEFAULT_SERVED_MODEL_NAME, max_hours=0.0):
+    """Write an interactive Kaggle editor notebook that prints a `kinfer attach` command."""
+    destination = Path(destination)
+    code = manual_notebook_code(root, preset=preset, context=context,
+                                served_model_name=served_model_name, max_hours=max_hours)
+    protocol = read_json(config_path('protocol.json', root))
+    from .serve import PRESETS as SERVE_PRESETS
+    models = read_json(config_path('models.json', root))
+    preset_model = (SERVE_PRESETS.get(preset) or {}).get('model')
+    spec = models.get(preset_model) or {}
+    engine = spec.get('engine', 'ninfer')
+    dataset_ref = protocol.get('serve_dataset') if engine == 'ninfer' else spec.get('kaggle_dataset')
+    dataset_slug = '/'.join(str(dataset_ref).split('/')[:2]) if dataset_ref else ''
+    markdown = f'''# Kinfer manual server ({preset})
+
+1. Set **Accelerator** to `GPU T4 x2` and turn **Internet** on.
+2. Add the private dataset `{dataset_slug}` as notebook input (**Add Input**).
+3. Click **Run All**. Wait until the output prints `COPY THIS COMMAND INTO YOUR LOCAL TERMINAL`.
+4. Copy that `kinfer attach ...` command into your local terminal. It saves the live session and syncs OpenCode.
+5. Keep this Kaggle notebook session running while using the model.
+'''
+    notebook = {
+        'cells': [
+            {
+                'cell_type': 'markdown',
+                'metadata': {},
+                'source': markdown.splitlines(keepends=True),
+            },
+            {
+                'cell_type': 'code',
+                'execution_count': None,
+                'metadata': {},
+                'outputs': [],
+                'source': code.splitlines(keepends=True),
+            },
+        ],
+        'metadata': {
+            'kernelspec': {'display_name': 'Python 3', 'language': 'python', 'name': 'python3'},
+            'language_info': {'name': 'python', 'version': '3.11'},
+        },
+        'nbformat': 4,
+        'nbformat_minor': 5,
+    }
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(notebook, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+    return {'destination': str(destination), 'preset': preset, 'context': context,
+            'dataset': dataset_slug, 'code': code}
+
+
 def package(root, job_id, destination, slug_override=None, title_override=None):
     destination = Path(destination)
     protocol = read_json(config_path('protocol.json', root))

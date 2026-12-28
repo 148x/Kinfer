@@ -693,6 +693,10 @@ def main(*, kaggle=False):
                           api_key=api_key or '', model=profile['served_model_name'],
                           context=int(args.context), preset=args.preset,
                           command=attach_command)
+                    print('\n' + '=' * 78, flush=True)
+                    print('KINFER IS LIVE. COPY THIS COMMAND INTO YOUR LOCAL TERMINAL:', flush=True)
+                    print(attach_command, flush=True)
+                    print('=' * 78 + '\n', flush=True)
             while not stopped.wait(2):
                 if server.process.poll() is not None:
                     raise RuntimeError('Inference server exited; inspect server log')

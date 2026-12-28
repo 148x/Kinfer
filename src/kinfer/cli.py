@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 import shlex
 import sys
@@ -38,6 +39,7 @@ from .kaggle_auth import (
     load_accounts,
     remove_account,
 )
+from .package import manual_notebook_code, package_notebook
 
 # Best verified dual-T4 numbers from validated non-repeating chat benchmarks (v0.1.7.1, see README).
 PRESETS = {
@@ -555,6 +557,17 @@ def main(argv=None):
                          help='Maximum attempts (default: %(default)s; 0 retries indefinitely)')
     p_serve.add_argument('--json', action='store_true', dest='as_json')
 
+    p_nb = sub.add_parser('notebook', help='Write a manual Kaggle editor notebook for interactive serving')
+    p_nb.add_argument('--preset', choices=['fast', 'quality'], default='quality')
+    p_nb.add_argument('--context', type=int, default=131072)
+    p_nb.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME)
+    p_nb.add_argument('--max-hours', type=float, default=0.0,
+                      help='Optional self-stop timer; 0 leaves Kaggle session in control')
+    p_nb.add_argument('--output', type=Path, default=None,
+                      help='Notebook path (default ./kinfer-manual-<preset>.ipynb)')
+    p_nb.add_argument('--print-code', action='store_true',
+                      help='Print the paste-ready code cell instead of writing a notebook')
+
     p_attach = sub.add_parser('attach', help='Attach to a manually started server (e.g. Kaggle interactive notebook)')
     p_attach.add_argument('--url', required=True, help='Server base URL or tunnel URL')
     p_attach.add_argument('--api-key', default=None, help='Server bearer API key')
@@ -637,6 +650,21 @@ def main(argv=None):
             if session.get('base_url'):
                 for item in sync_connected_clients(session):
                     ui.success(f"Synced {CLIENTS[item['client']]['label']} -> {item['usage']}")
+    elif args.cmd == 'notebook':
+        if args.print_code:
+            print(manual_notebook_code(
+                preset=args.preset, context=args.context,
+                served_model_name=args.served_model_name, max_hours=args.max_hours,
+            ))
+        else:
+            destination = args.output or (Path.cwd() / f'kinfer-manual-{args.preset}.ipynb')
+            info = package_notebook(
+                destination=destination, preset=args.preset, context=args.context,
+                served_model_name=args.served_model_name, max_hours=args.max_hours,
+            )
+            ui.success(f"Manual Kaggle notebook written: {info['destination']}")
+            ui.step(f"Upload or import it in Kaggle editor; Add Input dataset `{info['dataset']}`; GPU T4 x2 + Internet; Run All.")
+            ui.step("Copy the `kinfer attach ...` command printed by the notebook into this terminal.")
     elif args.cmd == 'attach':
         session = attach_interactive_session(
             args.url, api_key=args.api_key, model=args.model, context=args.context,

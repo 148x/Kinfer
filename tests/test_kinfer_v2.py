@@ -199,6 +199,27 @@ def test_serve_auth_redaction_and_kaggle_serve_packager(tmp_path):
     assert tunnel_evt['base_url'] == 'https://abc-123.trycloudflare.com/v1'
 
 
+def test_manual_kaggle_notebook_packages_interactive_cell(tmp_path):
+    from kinfer.package import manual_notebook_code, package_notebook
+
+    code = manual_notebook_code(ROOT, preset='quality', context=131072)
+    assert "main(kaggle=True)" in code
+    assert "'--tunnel'" in code and "'--dataset'" in code
+    assert "'quality'" in code and "'131072'" in code
+    assert 'akashwhat/kinfer-qwen4-35b-a3b-re-q4km' in code
+    assert 'KINFER_API_KEY' in code
+
+    info = package_notebook(ROOT, destination=tmp_path / 'manual.ipynb',
+                            preset='quality', context=131072)
+    nb = json.loads(Path(info['destination']).read_text(encoding='utf-8'))
+    assert nb['nbformat'] == 4 and len(nb['cells']) == 2
+    assert nb['cells'][0]['cell_type'] == 'markdown'
+    assert nb['cells'][1]['cell_type'] == 'code'
+    assert "main(kaggle=True)" in ''.join(nb['cells'][1]['source'])
+    assert 'akashwhat/kinfer-qwen4-35b-a3b-re-q4km' in ''.join(nb['cells'][0]['source'])
+    assert info['dataset'] == 'akashwhat/kinfer-qwen4-35b-a3b-re-q4km'
+
+
 def test_import_runtime_archive_prefers_sm75_fork(tmp_path):
     import hashlib
     import tarfile
