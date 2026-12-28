@@ -86,6 +86,22 @@ PRESETS = {
         'extra_args': FAST_SM75_EXTRA_ARGS,
         'env': FAST_SM75_ENV,
     },
+    'quality-ninfer': {
+        'model': 'ninfer-q4km',
+        'split': 'tensor',
+        'tensor_split': '48,52',
+        'tensor_split_by_ctx': {65536: '48,52', 131072: '48,52', 262144: '48,52'},
+        'spec_type': 'dflash2',
+        'draft': 7,
+        'draft_min_p': 0.65,
+        'lookup_ngram': 0,
+        'lookup_draft_tokens': 7,
+        'tp_prompt_partials': 'bf16',
+        'ubatch_by_ctx': {65536: 2048, 131072: 2048, 262144: 1024},
+        'kv_by_ctx': {65536: 'int8', 131072: 'rk8v4', 262144: 'rk4v4'},
+        'extra_args': FAST_SM75_EXTRA_ARGS,
+        'env': FAST_SM75_ENV,
+    },
 }
 
 
@@ -520,7 +536,7 @@ def warmup_server(server, profile, timeout=180):
 def main(*, kaggle=False):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--preset', choices=sorted(PRESETS), default='quality',
-                   help='quality (Qwen4-35B-A3B-RE Q4_K_M GGUF via llama.cpp) or fast (legacy GSQ-RCO-IQ2_S NInfer preset)')
+                   help='quality (Qwen4-35B-A3B-RE Q4_K_M GGUF via llama.cpp), quality-ninfer (UD-Q4_K_M NInfer SM75 fork), or fast (legacy GSQ-RCO-IQ2_S NInfer preset)')
     p.add_argument('--model', help='Override model key from configs/models.json')
     p.add_argument('--root', type=Path, default=None, help='Optional repo root override for configs')
     p.add_argument('--context', type=int, default=65536)

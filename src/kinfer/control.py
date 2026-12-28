@@ -856,7 +856,7 @@ def main():
     p.add_argument('--queue-wait', type=int)
     p.add_argument('--max-retries', type=int, help=f'Serve attempts (default {DEFAULT_SERVE_MAX_RETRIES}; 0 retries indefinitely)')
     p.add_argument('--start-attempt', type=int, default=1)
-    p.add_argument('--preset', choices=['quality', 'fast'], default='quality')
+    p.add_argument('--preset', choices=['quality', 'quality-ninfer', 'fast'], default='quality')
     p.add_argument('--account', default='auto', help='Kaggle account number or auto (highest GPU quota)')
     p.add_argument('--context', type=int, default=65536)
     p.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME)
