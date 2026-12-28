@@ -173,11 +173,50 @@ def _dir_size(path):
 def download_hf_file(repo, revision, filename, expected_size, expected_sha256, cache_dir):
     import threading
     from huggingface_hub import hf_hub_download
+    try:
+        from huggingface_hub import try_to_load_from_cache
+    except ImportError:
+        try_to_load_from_cache = None
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
+    marker = cache_dir / f'.kinfer-verified-{expected_sha256}.json' if expected_sha256 else None
+
+    def verified_cached(candidate):
+        if not expected_sha256 or candidate is None:
+            return False
+        candidate = Path(candidate)
+        if not candidate.is_file():
+            return False
+        stat = candidate.stat()
+        if expected_size and stat.st_size != expected_size:
+            return False
+        resolved = candidate.resolve()
+        meta = dict(expected_sha256=expected_sha256, resolved_path=str(resolved),
+                    size=stat.st_size, mtime_ns=stat.st_mtime_ns)
+        if marker and marker.is_file():
+            try:
+                saved = read_json(marker)
+            except (OSError, ValueError):
+                saved = {}
+            if all(saved.get(key) == value for key, value in meta.items()):
+                return True
+        # Hugging Face names LFS cache blobs by their content SHA-256.
+        if resolved.name == expected_sha256:
+            if marker:
+                write_json(marker, meta)
+            return True
+        return False
+
+    event('download_start', repo=repo, file=filename, expected_bytes=expected_size)
+    if try_to_load_from_cache is not None:
+        cached = try_to_load_from_cache(repo, filename, revision=revision, cache_dir=str(cache_dir))
+        if isinstance(cached, str) and verified_cached(cached):
+            path = Path(cached)
+            event('download_verified_cached', repo=repo, file=filename,
+                  bytes=path.stat().st_size, sha256=expected_sha256)
+            return path, expected_sha256, path.stat().st_size
     if expected_size and shutil.disk_usage(cache_dir).free < expected_size + 2 * 1024**3:
         raise RuntimeError(f'Insufficient free disk in {cache_dir} for {filename}')
-    event('download_start', repo=repo, file=filename, expected_bytes=expected_size)
     path = None
     last_exc = None
     for attempt in range(1, 5):
@@ -221,9 +260,19 @@ def download_hf_file(repo, revision, filename, expected_size, expected_sha256, c
     actual_size = path.stat().st_size
     if expected_size and actual_size != expected_size:
         raise RuntimeError(f'Size mismatch for {filename}: got {actual_size}, expected {expected_size}')
+    if verified_cached(path):
+        event('download_verified_cached', repo=repo, file=filename, bytes=actual_size, sha256=expected_sha256)
+        return Path(path), expected_sha256, actual_size
     digest = sha256_file(path)
     if expected_sha256 and digest != expected_sha256:
         raise RuntimeError(f'SHA-256 mismatch for {filename}: got {digest}, expected {expected_sha256}')
+    if marker and expected_sha256:
+        resolved = Path(path).resolve()
+        stat = resolved.stat()
+        write_json(marker, {
+            'expected_sha256': expected_sha256, 'resolved_path': str(resolved),
+            'size': stat.st_size, 'mtime_ns': stat.st_mtime_ns,
+        })
     event('download_complete', repo=repo, file=filename, bytes=actual_size, sha256=digest)
     return path, digest, actual_size
 
