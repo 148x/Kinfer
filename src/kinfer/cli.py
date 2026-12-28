@@ -584,6 +584,10 @@ def main(argv=None):
     p_attach.add_argument('--model', default=DEFAULT_SERVED_MODEL_NAME)
     p_attach.add_argument('--context', type=int, default=65536)
     p_attach.add_argument('--preset', default='quality')
+    p_attach.add_argument('--vision', dest='vision', action='store_true', default=None,
+                          help='Force image/vision capability for this session')
+    p_attach.add_argument('--no-vision', dest='vision', action='store_false',
+                          help='Force text-only capability for this session')
     p_attach.add_argument('--no-smoke', action='store_true', help='Skip live smoke check')
 
     p_status = sub.add_parser('status', help='Check active serving session and Kaggle GPU quotas')
@@ -678,7 +682,7 @@ def main(argv=None):
     elif args.cmd == 'attach':
         session = attach_interactive_session(
             args.url, api_key=args.api_key, model=args.model, context=args.context,
-            preset=args.preset, run_smoke=not args.no_smoke,
+            preset=args.preset, run_smoke=not args.no_smoke, vision=args.vision,
         )
         _print_serve_summary(session)
         for item in sync_connected_clients(session):

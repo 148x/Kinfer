@@ -265,7 +265,11 @@ def _session_fields(session):
     model = session.get('model') or DEFAULT_SERVED_MODEL_NAME
     ctx = int(session.get('context') or 65536)
     preset = session.get('preset') or 'fast'
-    return root_url, base_url, api_key, model, ctx, preset
+    vision = session.get('vision')
+    if vision is None:
+        # The GGUF quality preset is text-only; NInfer presets bundle vision.
+        vision = preset != 'quality'
+    return root_url, base_url, api_key, model, ctx, preset, bool(vision)
 
 
 def _reload_opencode():
@@ -283,7 +287,7 @@ def _reload_opencode():
 
 
 def _attach_opencode(session):
-    _, base_url, api_key, model, ctx, preset = _session_fields(session)
+    _, base_url, api_key, model, ctx, preset, vision = _session_fields(session)
     path = _opencode_path()
     data = _read_json_obj(path)
     data.setdefault('$schema', 'https://opencode.ai/config.json')
@@ -303,7 +307,7 @@ def _attach_opencode(session):
                 'limit': {'context': ctx, 'output': 16384},
                 'capabilities': {
                     'tools': True,
-                    'input': ['text'],
+                    'input': ['text', 'image'] if vision else ['text'],
                     'output': ['text'],
                     'reasoning': {
                         'supported': True,
@@ -422,16 +426,17 @@ def _validate_toml(text):
         tomllib.loads(text)
 
 
-def _codex_kinfer_model_entry(model, ctx, preset):
+def _codex_kinfer_model_entry(model, ctx, preset, vision=True):
+    modal = 'text + vision' if vision else 'text-only'
     return {
         'slug': model,
         'display_name': f'{model} (Kinfer {preset})',
-        'description': f'Qwen4-35B-A3B on Kaggle Dual-T4 via Kinfer ({ctx // 1024}K context, text + vision).',
-        'default_reasoning_level': 'medium',
+        'description': f'Qwen4-35B-A3B on Kaggle Dual-T4 via Kinfer ({ctx // 1024}K context, {modal}).',
+        'default_reasoning_level': 'high',
         'supported_reasoning_levels': [
             {'effort': 'low', 'description': 'Fast responses with lighter reasoning'},
-            {'effort': 'medium', 'description': 'Balanced speed and reasoning'},
             {'effort': 'high', 'description': 'Full reasoning depth'},
+            {'effort': 'xhigh', 'description': 'Maximum reasoning depth'},
         ],
         'shell_type': 'shell_command',
         'visibility': 'list',
@@ -459,7 +464,7 @@ def _codex_kinfer_model_entry(model, ctx, preset):
         'max_context_window': ctx,
         'effective_context_window_percent': 95,
         'experimental_supported_tools': [],
-        'input_modalities': ['text', 'image'],
+        'input_modalities': ['text', 'image'] if vision else ['text'],
         'supports_search_tool': False,
         'supports_experimental_context': False,
         'use_responses_lite': False,
@@ -472,7 +477,7 @@ def _codex_kinfer_model_entry(model, ctx, preset):
     }
 
 
-def _write_codex_model_catalog(model, ctx, preset):
+def _write_codex_model_catalog(model, ctx, preset, vision=True):
     cdir = _codex_dir()
     existing = []
     for cache_name in ('models_cache.json', 'models_cache.codex_work_desktop.json'):
@@ -488,7 +493,7 @@ def _write_codex_model_catalog(model, ctx, preset):
         except Exception:
             continue
     catalog_path = _codex_catalog_path()
-    payload = {'models': [_codex_kinfer_model_entry(model, ctx, preset), *existing]}
+    payload = {'models': [_codex_kinfer_model_entry(model, ctx, preset, vision=vision), *existing]}
     _write_json_obj(catalog_path, payload)
     return catalog_path
 
@@ -529,8 +534,8 @@ def _reload_codex_daemon():
 
 
 def _attach_codex(session, state):
-    _, base_url, api_key, model, ctx, preset = _session_fields(session)
-    catalog_path = _write_codex_model_catalog(model, ctx, preset)
+    _, base_url, api_key, model, ctx, preset, vision = _session_fields(session)
+    catalog_path = _write_codex_model_catalog(model, ctx, preset, vision=vision)
     cfg_path = _codex_path()
     raw = cfg_path.read_text(encoding='utf-8-sig') if cfg_path.is_file() else ''
     cleaned = _strip_codex_block(raw)
@@ -645,7 +650,7 @@ def _detach_codex(state):
 
 
 def _attach_pi(session):
-    _, base_url, api_key, model, ctx, preset = _session_fields(session)
+    _, base_url, api_key, model, ctx, preset, vision = _session_fields(session)
     path = _pi_path()
     data = _read_json_obj(path)
     data.setdefault('$schema', 'https://pi.dev/schemas/models.schema.json')
@@ -663,7 +668,7 @@ def _attach_pi(session):
                 'contextWindow': ctx,
                 'maxTokens': 16384,
                 'reasoning': True,
-                'input': ['text', 'image'],
+                'input': ['text', 'image'] if vision else ['text'],
             },
         ],
     }
@@ -705,7 +710,7 @@ _CLAUDE_ENV_KEYS = (
 
 
 def _attach_claude(session, state):
-    root_url, _, api_key, model, ctx, preset = _session_fields(session)
+    root_url, _, api_key, model, ctx, preset, _vision = _session_fields(session)
     path = _claude_path()
     data = _read_json_obj(path)
     had_env = isinstance(data.get('env'), dict)

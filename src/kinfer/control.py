@@ -592,6 +592,7 @@ def launch_kaggle_serve(root=None, preset='quality', account='auto', context=655
             'preset': preset,
             'context': context,
             'model': served_model_name,
+            'vision': bool(preset_spec.get('vision_bundled', True)),
             'qsa_top_blocks': qsa_top_blocks,
             'kernel_sources': kernel_sources,
             'dataset': dataset_ref if use_dataset else None,
@@ -687,8 +688,10 @@ def launch_kaggle_serve(root=None, preset='quality', account='auto', context=655
 
 
 def attach_interactive_session(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAME, context=65536,
-                               preset='quality', root=None, run_smoke=False):
+                               preset='quality', root=None, run_smoke=False, vision=None):
     """Save a live session for a server started manually (e.g. Kaggle interactive notebook)."""
+    if vision is None:
+        vision = preset != 'quality'
     raw = str(url or '').strip().rstrip('/')
     if not raw:
         raise ValueError('A server URL is required')
@@ -706,6 +709,7 @@ def attach_interactive_session(url, api_key=None, model=DEFAULT_SERVED_MODEL_NAM
         'preset': preset,
         'context': int(context),
         'model': model,
+        'vision': bool(vision),
         'qsa_top_blocks': None,
         'kernel_sources': [],
         'dataset': None,
