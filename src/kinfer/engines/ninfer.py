@@ -331,6 +331,12 @@ class NinferServer(BaseServer):
             args += ['--expert-residency', str(profile['expert_residency'])]
         if profile.get('expert_cache_mib') is not None:
             args += ['--expert-cache-mib', str(int(profile['expert_cache_mib']))]
+        if profile.get('host_cache_mib') is not None:
+            args += ['--host-cache-mib', str(int(profile['host_cache_mib']))]
+        if profile.get('media_cache_mib') is not None:
+            args += ['--media-cache-mib', str(int(profile['media_cache_mib']))]
+        if profile.get('media_live_mib') is not None:
+            args += ['--media-live-mib', str(int(profile['media_live_mib']))]
         probe_host = '127.0.0.1' if host in ('0.0.0.0', '::', '') else host
         self.base = f'http://{probe_host}:{port}'
         if profile.get('ubatch'):

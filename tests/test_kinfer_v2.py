@@ -292,6 +292,7 @@ def test_colab_notebook_and_single_gpu_profile(tmp_path, monkeypatch):
     assert "'--devices', '0'" in code
     assert "'--tunnel'" in code and "'--dataset'" not in code
     assert 'expert-residency' in code and 'ngram-residency' in code
+    assert '--no-prefix-reuse' in code and '--media-cache-mib' in code
     assert 'A100 40GB' in code and 'disk expert offload' in code
     compile(code, 'colab-cell.py', 'exec')
 
@@ -305,11 +306,14 @@ def test_colab_notebook_and_single_gpu_profile(tmp_path, monkeypatch):
     protocol = read_json(config_path('protocol.json'))
     _, _, profile, _ = resolve(
         ROOT, preset='quality-swift', context=65536, devices='0',
-        expert_residency='disk', ngram_residency='disk',
+        expert_residency='disk', ngram_residency='disk', prefix_reuse=False,
+        media_cache_mib=0, media_live_mib=512,
     )
     assert profile['devices'] == '0' and profile['split'] == 'single'
     assert profile['tensor_split'] == 'auto'
     assert profile['expert_residency'] == 'disk' and profile['ngram_residency'] == 'disk'
+    assert profile['prefix_reuse'] is False
+    assert profile['media_cache_mib'] == 0 and profile['media_live_mib'] == 512
     assert 'NINFER_DEVICE_PROFILES' not in profile['env']
     bundle = {'model': tmp_path / 'm.ninfer', 'engram': tmp_path / 'e.ninfer', 'mmproj': None}
     srv = create_server('ninfer', tmp_path / 'ninfer-serve', bundle, profile, protocol, tmp_path / 'out')
@@ -317,6 +321,9 @@ def test_colab_notebook_and_single_gpu_profile(tmp_path, monkeypatch):
     assert '--tensor-parallel' not in srv.args
     assert srv.args[srv.args.index('--expert-residency') + 1] == 'disk'
     assert srv.args[srv.args.index('--ngram-residency') + 1] == 'disk'
+    assert '--no-prefix-reuse' in srv.args
+    assert srv.args[srv.args.index('--media-cache-mib') + 1] == '0'
+    assert srv.args[srv.args.index('--media-live-mib') + 1] == '512'
     assert srv.build_env()['CUDA_VISIBLE_DEVICES'] == '0'
 
 

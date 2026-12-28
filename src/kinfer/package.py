@@ -271,7 +271,10 @@ os.environ.pop('KINFER_API_KEY', None)
 sys.path.insert(0, str(root / 'src'))
 sys.argv = {serve_argv!r}
 if small_gpu:
-    sys.argv += ['--expert-residency', 'disk', '--ngram-residency', 'disk']
+    sys.argv += [
+        '--expert-residency', 'disk', '--ngram-residency', 'disk',
+        '--no-prefix-reuse', '--media-cache-mib', '0', '--media-live-mib', '512',
+    ]
 from kinfer.serve import main
 main(kaggle=True)
 '''

@@ -139,7 +139,8 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
             flash_attn=None, fit=None, spec_draft_n_min=None, spec_draft_p_split=None,
             spec_draft_sampling=None, spec_draft_ubatch=None, draft_kv=None,
             qsa_top_k=None, llama_args=None, warmup=True, devices='0,1',
-            expert_residency=None, expert_cache_mib=None, ngram_residency=None):
+            expert_residency=None, expert_cache_mib=None, ngram_residency=None,
+            host_cache_mib=None, media_cache_mib=None, media_live_mib=None):
     enforce_context(context)
     if preset not in PRESETS:
         raise ValueError(f'Unknown preset {preset}; choose from {sorted(PRESETS)}')
@@ -217,6 +218,12 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
         if ngram_residency not in ('ram', 'disk'):
             raise ValueError(f'Unsupported ngram residency: {ngram_residency}')
         profile['ngram_residency'] = ngram_residency
+    for key, value in (
+        ('host_cache_mib', host_cache_mib), ('media_cache_mib', media_cache_mib),
+        ('media_live_mib', media_live_mib),
+    ):
+        if value is not None:
+            profile[key] = int(value)
     if resolved_load_mode:
         profile['load_mode'] = str(resolved_load_mode)
     if resolved_lazy_mode:
@@ -614,6 +621,9 @@ def main(*, kaggle=False):
     p.add_argument('--expert-cache-mib', type=int, help='GPU expert cache size for host/disk residency')
     p.add_argument('--ngram-residency', choices=['ram', 'disk'],
                    help='n-gram table in host RAM (default) or read from its file')
+    p.add_argument('--host-cache-mib', type=int, help='NInfer host context-cache budget in MiB (default 8192)')
+    p.add_argument('--media-cache-mib', type=int, help='NInfer retained media cache in MiB (default 1024)')
+    p.add_argument('--media-live-mib', type=int, help='NInfer live media buffer in MiB (default 2048)')
     p.add_argument('--host', default='127.0.0.1', help='Bind host (default 127.0.0.1)')
     p.add_argument('--port', type=int, default=8080, help='Bind port (default 8080; 0 picks a free port)')
     p.add_argument('--served-model-name', default=DEFAULT_SERVED_MODEL_NAME,
@@ -664,6 +674,8 @@ def main(*, kaggle=False):
         qsa_top_k=args.qsa_top_k, llama_args=args.llama_arg, warmup=not args.no_warmup,
         devices=args.devices, expert_residency=args.expert_residency,
         expert_cache_mib=args.expert_cache_mib, ngram_residency=args.ngram_residency,
+        host_cache_mib=args.host_cache_mib, media_cache_mib=args.media_cache_mib,
+        media_live_mib=args.media_live_mib,
     )
     if args.binary:
         binary = args.binary.resolve()
