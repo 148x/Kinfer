@@ -269,6 +269,11 @@ os.environ['HF_HUB_DOWNLOAD_TIMEOUT'] = '60'
 os.environ['TOKENIZERS_PARALLELISM'] = 'false'
 os.environ.pop('KINFER_API_KEY', None)
 sys.path.insert(0, str(root / 'src'))
+for module_name in [name for name in sys.modules if name == 'kinfer' or name.startswith('kinfer.')]:
+    del sys.modules[module_name]
+import importlib
+importlib.invalidate_caches()
+sys.path_importer_cache.pop(str(root / 'src'), None)
 sys.argv = {serve_argv!r}
 if small_gpu:
     sys.argv += [
