@@ -28,6 +28,22 @@ SWEEP_CONFIGS = {
         'load_mode': 'none', 'lazy_mode': 'off', 'spec_draft_ubatch': 128,
         'ubatch': 512, 'spec_type': 'mtp', 'draft': 3, 'draft_min_p': 0.0, 'kv': 'int8',
     },
+    'auto_ub1024': {
+        'load_mode': 'auto', 'lazy_mode': 'auto', 'spec_draft_ubatch': None,
+        'ubatch': 1024, 'spec_type': 'mtp', 'draft': 3, 'draft_min_p': 0.0, 'kv': 'int8',
+    },
+    'auto_ub1024_nospec': {
+        'load_mode': 'auto', 'lazy_mode': 'auto', 'spec_draft_ubatch': None,
+        'ubatch': 1024, 'spec_type': 'none', 'kv': 'int8',
+    },
+    'resident_ub1024_nospec': {
+        'load_mode': 'none', 'lazy_mode': 'off', 'spec_draft_ubatch': 128,
+        'ubatch': 1024, 'spec_type': 'none', 'kv': 'int8',
+    },
+    'resident_ub1024_mtp4_p03': {
+        'load_mode': 'none', 'lazy_mode': 'off', 'spec_draft_ubatch': 128,
+        'ubatch': 1024, 'spec_type': 'mtp', 'draft': 4, 'draft_min_p': 0.3, 'kv': 'int8',
+    },
     'resident_ub1024': {
         'load_mode': 'none', 'lazy_mode': 'off', 'spec_draft_ubatch': 128,
         'ubatch': 1024, 'spec_type': 'mtp', 'draft': 3, 'draft_min_p': 0.0, 'kv': 'int8',
@@ -138,7 +154,7 @@ def _read_telemetry(output, profile_id):
 
 
 def run_sweep(root=None, configs=None, context=131072, tokens=256, timeout=300,
-              scratch=None, output=None, model=None):
+              scratch=None, output=None, model=None, repeats=1):
     root = Path(root).resolve() if root else Path(__file__).resolve().parents[2]
     scratch = Path(scratch or '/tmp/kinfer-serve')
     output = Path(output or '/kaggle/working/kinfer-sweep-out')
@@ -192,11 +208,17 @@ def run_sweep(root=None, configs=None, context=131072, tokens=256, timeout=300,
                 w_started = time.monotonic()
                 record['warmup_ok'] = warmup_server(server, {**profile, 'warmup': True}, timeout=timeout)
                 record['warmup_s'] = round(time.monotonic() - w_started, 3)
-                record['bench'] = quick_benchmark(
-                    server.base, api_key=api_key,
-                    model=profile['served_model_name'],
-                    max_tokens=int(tokens), timeout=timeout,
-                )
+                reports = []
+                for _ in range(max(1, int(repeats))):
+                    reports.append(quick_benchmark(
+                        server.base, api_key=api_key,
+                        model=profile['served_model_name'],
+                        max_tokens=int(tokens), timeout=timeout,
+                    ))
+                record['benchmarks'] = reports
+                record['bench'] = reports[-1]
+                record['harmonics'] = [r.get('harmonic_tps') for r in reports]
+                record['mats'] = [r.get('mat') for r in reports]
                 record['status'] = 'ok'
         except Exception as exc:
             record['status'] = 'failed'
@@ -208,12 +230,13 @@ def run_sweep(root=None, configs=None, context=131072, tokens=256, timeout=300,
         bench = record.get('bench') or {}
         event('sweep_config_complete', config=name, status=record['status'],
               load_s=record.get('load_s'), warmup_s=record.get('warmup_s'),
-              harmonic_tps=bench.get('harmonic_tps'), mat=bench.get('mat'),
-              error=(record.get('error') or '')[:200])
+              harmonic_tps=bench.get('harmonic_tps'), harmonics=record.get('harmonics'),
+              mat=bench.get('mat'), error=(record.get('error') or '')[:200])
         print(json.dumps({
             'config': name, 'status': record['status'],
             'load_s': record.get('load_s'), 'warmup_s': record.get('warmup_s'),
-            'harmonic_tps': bench.get('harmonic_tps'), 'mat': bench.get('mat'),
+            'harmonic_tps': bench.get('harmonic_tps'), 'harmonics': record.get('harmonics'),
+            'mat': bench.get('mat'), 'mats': record.get('mats'),
             'error': (record.get('error') or '')[:300] or None,
         }), flush=True)
 
@@ -224,7 +247,8 @@ def run_sweep(root=None, configs=None, context=131072, tokens=256, timeout=300,
         print(
             f"{record['config']:24s} {record['status']:7s} "
             f"load={str(record.get('load_s')):>7s}s warm={str(record.get('warmup_s')):>6s}s "
-            f"tps={str(bench.get('harmonic_tps')):>5s} mat={str(bench.get('mat')):>5s} "
+            f"tps={str(record.get('harmonics') or bench.get('harmonic_tps')):>18s} "
+            f"mat={str(record.get('mats') or bench.get('mat')):>12s} "
             f"ram={telemetry.get('peak_ram_mib')} vram={telemetry.get('peak_vram_mib')}"
         )
     return {'results_file': str(results_path), 'results': results}
@@ -237,6 +261,7 @@ def main(argv=None):
     p.add_argument('--context', type=int, default=131072)
     p.add_argument('--tokens', type=int, default=256)
     p.add_argument('--timeout', type=int, default=300)
+    p.add_argument('--repeats', type=int, default=1, help='Benchmark repeats per loaded server')
     p.add_argument('--scratch', type=Path, default=Path('/tmp/kinfer-serve'))
     p.add_argument('--output', type=Path, default=Path('/kaggle/working/kinfer-sweep-out'))
     p.add_argument('--model', help='Optional path to an already local GGUF')
@@ -244,7 +269,7 @@ def main(argv=None):
     run_sweep(
         root=args.root, configs=args.configs, context=args.context,
         tokens=args.tokens, timeout=args.timeout, scratch=args.scratch,
-        output=args.output, model=args.model,
+        output=args.output, model=args.model, repeats=args.repeats,
     )
 
 
