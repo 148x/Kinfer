@@ -139,7 +139,7 @@ def manual_notebook_code(root=None, preset='quality', context=131072,
     serve_argv = [
         'kinfer.serve', '--root', '/tmp/kinfer-source', '--preset', preset,
         '--context', str(int(context)), '--served-model-name', served_model_name,
-        '--host', '127.0.0.1', '--port', '8080', '--tunnel',
+        '--host', '127.0.0.1', '--port', '0', '--tunnel',
         '--scratch', '/tmp/kinfer-serve', '--output', '/kaggle/working/kinfer-serve-out',
     ]
     if max_hours and float(max_hours) > 0:
@@ -182,6 +182,11 @@ else:
 
 out = pathlib.Path('/kaggle/working/kinfer-serve-out')
 out.mkdir(parents=True, exist_ok=True)
+# Clear stale child processes from an earlier cell run so the new server can bind and use GPU.
+import time
+for stale in ('llama-server', 'cloudflared'):
+    subprocess.run(['pkill', '-f', stale], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+time.sleep(1)
 os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
 os.environ['TOKENIZERS_PARALLELISM'] = 'false'
 os.environ.pop('KINFER_API_KEY', None)

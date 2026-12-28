@@ -205,6 +205,8 @@ def test_manual_kaggle_notebook_packages_interactive_cell(tmp_path, monkeypatch)
     code = manual_notebook_code(ROOT, preset='quality', context=131072)
     assert "main(kaggle=True)" in code
     assert "'--tunnel'" in code and "'--dataset'" in code
+    assert "'--port', '0'" in code
+    assert "pkill" in code
     assert "'quality'" in code and "'131072'" in code
     assert 'akashwhat/kinfer-qwen4-35b-a3b-re-q4km' in code
     assert 'KINFER_API_KEY' in code
