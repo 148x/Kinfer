@@ -156,11 +156,11 @@ def test_serve_presets_and_helpers():
     assert spec_q['repo'] == 'HelloHello1337/Qwen4-35B-A3B-RE-GGUF'
     assert prof_q['kv'] == 'int8' and prof_q['tensor_split'] == '50,50'
     assert prof_q['spec_type'] == 'mtp' and prof_q['draft'] == 3 and prof_q['vision'] is False
-    assert 'lookup_ngram' not in prof_q and prof_q['tp_prompt_partials'] == 'bf16' and prof_q['ubatch'] == 512
+    assert 'lookup_ngram' not in prof_q and prof_q['tp_prompt_partials'] == 'bf16' and prof_q['ubatch'] == 1024
     assert '--reasoning-format' in prof_q['llama_args']
 
     _, _, prof_q128, _ = resolve(ROOT, preset='quality', context=131072)
-    assert prof_q128['kv'] == 'int8' and prof_q128['ubatch'] == 512 and prof_q128['tensor_split'] == '50,50'
+    assert prof_q128['kv'] == 'int8' and prof_q128['ubatch'] == 1024 and prof_q128['tensor_split'] == '50,50'
 
     _, _, prof_q256, _ = resolve(ROOT, preset='quality', context=262144)
     assert prof_q256['kv'] == 'int8' and prof_q256['ubatch'] == 512 and prof_q256['tensor_split'] == '50,50'

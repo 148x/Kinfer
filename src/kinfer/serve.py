@@ -60,7 +60,7 @@ PRESETS = {
         'lookup_ngram': 0,
         'lookup_draft_tokens': 7,
         'tp_prompt_partials': 'bf16',
-        'ubatch_by_ctx': {65536: 512, 131072: 512, 262144: 512},
+        'ubatch_by_ctx': {65536: 1024, 131072: 1024, 262144: 512},
         'kv_by_ctx': {65536: 'int8', 131072: 'int8', 262144: 'int8'},
         'load_mode': 'none',
         'lazy_mode': 'off',
