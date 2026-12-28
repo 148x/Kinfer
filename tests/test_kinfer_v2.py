@@ -199,7 +199,7 @@ def test_serve_auth_redaction_and_kaggle_serve_packager(tmp_path):
     assert tunnel_evt['base_url'] == 'https://abc-123.trycloudflare.com/v1'
 
 
-def test_manual_kaggle_notebook_packages_interactive_cell(tmp_path):
+def test_manual_kaggle_notebook_packages_interactive_cell(tmp_path, monkeypatch):
     from kinfer.package import manual_notebook_code, package_notebook
 
     code = manual_notebook_code(ROOT, preset='quality', context=131072)
@@ -208,6 +208,8 @@ def test_manual_kaggle_notebook_packages_interactive_cell(tmp_path):
     assert "'quality'" in code and "'131072'" in code
     assert 'akashwhat/kinfer-qwen4-35b-a3b-re-q4km' in code
     assert 'KINFER_API_KEY' in code
+    assert 'kagglehub.dataset_download' in code
+    assert 'KINFER_DATASET_ROOT' in code
 
     info = package_notebook(ROOT, destination=tmp_path / 'manual.ipynb',
                             preset='quality', context=131072)
@@ -218,6 +220,10 @@ def test_manual_kaggle_notebook_packages_interactive_cell(tmp_path):
     assert "main(kaggle=True)" in ''.join(nb['cells'][1]['source'])
     assert 'akashwhat/kinfer-qwen4-35b-a3b-re-q4km' in ''.join(nb['cells'][0]['source'])
     assert info['dataset'] == 'akashwhat/kinfer-qwen4-35b-a3b-re-q4km'
+
+    from kinfer.serve import _mounted_dataset_root
+    monkeypatch.setenv('KINFER_DATASET_ROOT', str(tmp_path))
+    assert _mounted_dataset_root('owner/slug') == tmp_path
 
 
 def test_import_runtime_archive_prefers_sm75_fork(tmp_path):

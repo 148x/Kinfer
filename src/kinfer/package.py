@@ -160,7 +160,18 @@ if DATASET:
         or (pathlib.Path('/kaggle/input') / slug).is_dir()
     )
     if not mount_ok:
-        raise RuntimeError(f'Add dataset {{DATASET}} in Kaggle Add Input, then Run All.')
+        try:
+            import kagglehub
+        except ImportError:
+            subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'kagglehub'], check=True)
+            import kagglehub
+        print(f'Dataset not mounted; downloading {{DATASET}} via kagglehub...', flush=True)
+        try:
+            dataset_root = pathlib.Path(kagglehub.dataset_download(DATASET))
+        except Exception as exc:
+            raise RuntimeError(f'Could not download dataset {{DATASET}}: {{exc}}') from exc
+        os.environ['KINFER_DATASET_ROOT'] = str(dataset_root)
+        print(f'Using downloaded dataset at {{dataset_root}}', flush=True)
 
 root = pathlib.Path('/tmp/kinfer-source')
 if not (root / 'src/kinfer/serve.py').is_file():

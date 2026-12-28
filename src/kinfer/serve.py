@@ -319,13 +319,21 @@ def _stage_mounted_llamacpp_model(source, target_dir):
     return target
 
 
+def _mounted_dataset_root(dataset, inputs=Path('/kaggle/input')):
+    override = os.environ.get('KINFER_DATASET_ROOT')
+    if override:
+        return Path(override)
+    owner, slug = str(dataset).split('/')[:2]
+    root = Path(inputs) / 'datasets' / owner / slug
+    if not root.is_dir():
+        root = Path(inputs) / slug
+    return root
+
+
 def mounted_bundle(spec, dataset, attach, inputs=Path('/kaggle/input'), target_dir=None):
     """Resolve only the requested dataset under legacy and owner-qualified Kaggle mounts."""
     if spec.get('engine') == 'llamacpp':
-        owner, slug = dataset.split('/')[:2]
-        root = inputs / 'datasets' / owner / slug
-        if not root.is_dir():
-            root = inputs / slug
+        root = _mounted_dataset_root(dataset, inputs)
         if not root.is_dir():
             return None
         pin = spec['model']
@@ -341,10 +349,7 @@ def mounted_bundle(spec, dataset, attach, inputs=Path('/kaggle/input'), target_d
         return {'model': path, 'engram': None, 'mmproj': None}
     if spec.get('engine') != 'ninfer' or 'engram' not in spec:
         return None
-    owner, slug = dataset.split('/')[:2]
-    root = inputs / 'datasets' / owner / slug
-    if not root.is_dir():
-        root = inputs / slug
+    root = _mounted_dataset_root(dataset, inputs)
     if not root.is_dir():
         return None
     model = spec['attached_model'] if attach else spec['model']
