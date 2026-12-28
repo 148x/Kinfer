@@ -169,7 +169,7 @@ class LlamaServer(BaseServer):
             '--ctx-size', str(self.context_tokens),
             '--parallel', '1',
             '--gpu-layers', '99',
-            '--split-mode', str(profile.get('split_mode', 'layer')),
+            '--split-mode', str(profile.get('split_mode') or profile.get('split') or 'layer'),
             '--tensor-split', str(profile.get('tensor_split', '50,50')),
             '--override-tensor', r'per_layer_token_embd\.weight=CPU',
             '--flash-attn', 'auto',
@@ -179,6 +179,9 @@ class LlamaServer(BaseServer):
         ]
         cache_reuse = 256 if profile.get('prefix_reuse', True) else 0
         args += ['--cache-reuse', str(cache_reuse)]
+        args += self._load_mode_args(profile)
+        args += self._kv_args(profile)
+        args += self._speculative_args(profile)
         if profile.get('ubatch'):
             args += ['--ubatch-size', str(profile['ubatch'])]
         if profile.get('api_key'):
@@ -188,6 +191,40 @@ class LlamaServer(BaseServer):
         if profile.get('llama_args'):
             args += [str(x) for x in profile['llama_args']]
         self.args = args
+
+    @staticmethod
+    def _load_mode_args(profile):
+        mode = str(profile.get('load_mode') or '').lower()
+        if not mode:
+            return []
+        if mode not in ('auto', 'none', 'mmap', 'mlock', 'mmap+mlock', 'dio'):
+            raise ValueError(f'llama.cpp load_mode must be auto, none, mmap, mlock, mmap+mlock, or dio, got {mode}')
+        return ['--load-mode', mode]
+
+    @staticmethod
+    def _kv_args(profile):
+        dtype = str(profile.get('kv') or 'fp16').lower()
+        if dtype in ('fp16', 'f16'):
+            return []
+        if dtype in ('int8', 'q8_0'):
+            return ['--cache-type-k', 'q8_0', '--cache-type-v', 'q8_0']
+        raise ValueError(f'llama.cpp KV cache supports fp16 or int8, got {dtype}')
+
+    @staticmethod
+    def _speculative_args(profile):
+        spec_type = str(profile.get('spec_type') or 'none')
+        if spec_type == 'none':
+            return []
+        if spec_type != 'mtp':
+            raise ValueError(f'llama.cpp supports spec_type none or mtp, got {spec_type}')
+        draft = int(profile.get('draft') or 0)
+        if draft <= 0:
+            return []
+        args = ['--spec-type', 'draft-mtp', '--spec-draft-n-max', str(draft)]
+        min_p = float(profile.get('draft_min_p') or 0.0)
+        if min_p > 0:
+            args += ['--spec-draft-p-min', str(min_p)]
+        return args
 
     def build_env(self):
         env = super().build_env()

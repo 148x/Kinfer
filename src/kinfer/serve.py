@@ -53,8 +53,8 @@ PRESETS = {
         'split': 'tensor',
         'tensor_split': '50,50',
         'tensor_split_by_ctx': {65536: '50,50', 131072: '50,50', 262144: '50,50'},
-        'spec_type': 'none',
-        'draft': 0,
+        'spec_type': 'mtp',
+        'draft': 3,
         'draft_min_p': 0.0,
         'lookup_ngram': 0,
         'lookup_draft_tokens': 7,
@@ -94,7 +94,8 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
             ubatch=None, lookup_ngram=None, lookup_draft_tokens=None,
             tp_prompt_partials=None, qsa_top_blocks=None, prefix_reuse=True, vision=True,
             vision_residency='overlay', host='127.0.0.1', port=8080,
-            served_model_name=DEFAULT_SERVED_MODEL_NAME, api_key=None, cors=False):
+            served_model_name=DEFAULT_SERVED_MODEL_NAME, api_key=None, cors=False,
+            load_mode=None):
     enforce_context(context)
     if preset not in PRESETS:
         raise ValueError(f'Unknown preset {preset}; choose from {sorted(PRESETS)}')
@@ -150,6 +151,8 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
         profile['ubatch'] = resolved_ubatch
     if resolved_draft > 0:
         profile['draft_min_p'] = resolved_min_p
+    if load_mode:
+        profile['load_mode'] = str(load_mode)
     if resolved_lookup > 0:
         profile['lookup_ngram'] = resolved_lookup
         profile['lookup_draft_tokens'] = resolved_lookup_tokens
@@ -462,6 +465,8 @@ def main(*, kaggle=False):
     p.add_argument('--split', choices=['layer', 'tensor'])
     p.add_argument('--tensor-split', help='Device ratio, e.g. 44,56 or auto')
     p.add_argument('--kv', help='KV cache dtype (fp16, int8, k8v4, rk8v4, rk4v4, rk4v4-e8)')
+    p.add_argument('--load-mode', choices=['auto', 'none', 'mmap', 'mlock', 'mmap+mlock', 'dio'],
+                   help='llama.cpp model load mode')
     p.add_argument('--spec', choices=['none', 'mtp', 'dflash2'])
     p.add_argument('--draft', type=int)
     p.add_argument('--draft-min-p', type=float)
@@ -515,7 +520,7 @@ def main(*, kaggle=False):
         prefix_reuse=not args.no_prefix_reuse,
         vision=not args.no_vision, vision_residency=args.vision_residency,
         host=args.host, port=args.port, served_model_name=args.served_model_name,
-        api_key=api_key, cors=cors,
+        api_key=api_key, cors=cors, load_mode=args.load_mode,
     )
     if args.binary:
         binary = args.binary.resolve()
@@ -565,15 +570,11 @@ def main(*, kaggle=False):
             if args.dataset and dataset_ref else None
         )
         mounted = bundle is not None
-        if (mounted and engine == 'llamacpp'
-                and str(bundle.get('model', '')).startswith('/kaggle/input/')):
-            bundle = {**bundle, 'model': _stage_mounted_llamacpp_model(
-                bundle['model'], args.scratch / 'models')}
         tunnel = None
         connection = None
         pool = None
         if tunnel_enabled or mounted or kaggle:
-            pool = ThreadPoolExecutor(max_workers=4)
+            pool = ThreadPoolExecutor(max_workers=5)
             if tunnel_enabled:
                 tunnel = CloudflareTunnel(f'http://127.0.0.1:{args.port}', args.scratch, args.output)
                 stack.callback(tunnel.close)
@@ -583,7 +584,15 @@ def main(*, kaggle=False):
         if not kaggle:
             environment(args.output, require_dual_t4=True)
 
-        # Overlap runtime unpack and mounted_model.so compilation with tunnel connection.
+        # Overlap GGUF staging, runtime unpack and tunnel connection.
+        stage_fut = None
+        if (mounted and engine == 'llamacpp'
+                and str(bundle.get('model', '')).startswith('/kaggle/input/')):
+            stage_args = (bundle['model'], args.scratch / 'models')
+            if pool is not None:
+                stage_fut = pool.submit(_stage_mounted_llamacpp_model, *stage_args)
+            else:
+                bundle = {**bundle, 'model': _stage_mounted_llamacpp_model(*stage_args)}
         build_fut = None
         if not args.binary:
             if pool is not None:
@@ -596,6 +605,8 @@ def main(*, kaggle=False):
                     engine, protocol, args.scratch, args.output,
                     build_sm75_fork=bool(args.build_sm75_fork), root=args.root,
                 )
+        if stage_fut is not None:
+            bundle = {**bundle, 'model': stage_fut.result()}
         cache = None
         buf_fut = None
         if mounted and kaggle and not args.binary and engine == 'ninfer':

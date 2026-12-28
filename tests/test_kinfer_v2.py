@@ -94,6 +94,28 @@ def test_llamacpp_server_uses_qwen4_chat_template(tmp_path):
     assert ' thinking' in source and '</think>' in source
     assert '<|im_start|>assistant' in source
     assert srv.args[srv.args.index('--reasoning-format') + 1] == 'deepseek'
+    assert srv.args[srv.args.index('--split-mode') + 1] == 'tensor'
+    assert srv.args[srv.args.index('--cache-type-k') + 1] == 'q8_0'
+    assert srv.args[srv.args.index('--cache-type-v') + 1] == 'q8_0'
+    assert srv.args[srv.args.index('--spec-type') + 1] == 'draft-mtp'
+    assert srv.args[srv.args.index('--spec-draft-n-max') + 1] == '3'
+    assert '--spec-draft-p-min' not in srv.args
+
+    fp16_profile = {**profile, 'kv': 'fp16', 'spec_type': 'mtp', 'draft': 0, 'load_mode': 'none'}
+    fp16_srv = create_server('llamacpp', tmp_path / 'llama-server',
+                             {'model': tmp_path / 'model.gguf'}, fp16_profile, protocol, tmp_path / 'out')
+    assert '--cache-type-k' not in fp16_srv.args and '--cache-type-v' not in fp16_srv.args
+    assert '--spec-type' not in fp16_srv.args and '--spec-draft-n-max' not in fp16_srv.args
+    assert fp16_srv.args[fp16_srv.args.index('--load-mode') + 1] == 'none'
+    with pytest.raises(ValueError, match='KV cache supports fp16 or int8'):
+        create_server('llamacpp', tmp_path / 'llama-server', {'model': tmp_path / 'model.gguf'},
+                      {**profile, 'kv': 'rk4v4'}, protocol, tmp_path / 'out')
+    with pytest.raises(ValueError, match='spec_type none or mtp'):
+        create_server('llamacpp', tmp_path / 'llama-server', {'model': tmp_path / 'model.gguf'},
+                      {**profile, 'spec_type': 'dflash2'}, protocol, tmp_path / 'out')
+    with pytest.raises(ValueError, match='load_mode must be'):
+        create_server('llamacpp', tmp_path / 'llama-server', {'model': tmp_path / 'model.gguf'},
+                      {**profile, 'load_mode': 'teleport'}, protocol, tmp_path / 'out')
 
 
 def test_vision_png_is_valid_384x256():
@@ -118,7 +140,7 @@ def test_serve_presets_and_helpers():
     assert engine == 'llamacpp' and spec_q['model']['file'] == 'Qwen4-35B-A3B-RE-Q4_K_M.gguf'
     assert spec_q['repo'] == 'HelloHello1337/Qwen4-35B-A3B-RE-GGUF'
     assert prof_q['kv'] == 'int8' and prof_q['tensor_split'] == '50,50'
-    assert prof_q['spec_type'] == 'none' and prof_q['draft'] == 0 and prof_q['vision'] is False
+    assert prof_q['spec_type'] == 'mtp' and prof_q['draft'] == 3 and prof_q['vision'] is False
     assert 'lookup_ngram' not in prof_q and prof_q['tp_prompt_partials'] == 'bf16' and prof_q['ubatch'] == 512
     assert '--reasoning-format' in prof_q['llama_args']
 
@@ -1114,7 +1136,7 @@ def test_v017_sm75v3_presets_and_calibrated_profile(tmp_path):
     assert qual_spec['repo'] == 'HelloHello1337/Qwen4-35B-A3B-RE-GGUF'
     assert qual_64k['tensor_split'] == '50,50'
     assert qual_64k['kv'] == 'int8'
-    assert qual_64k['spec_type'] == 'none' and qual_64k['draft'] == 0
+    assert qual_64k['spec_type'] == 'mtp' and qual_64k['draft'] == 3
     assert qual_64k['vision'] is False
     assert qual_64k['tp_prompt_partials'] == 'bf16'
     assert qual_64k['prefix_reuse'] is True
