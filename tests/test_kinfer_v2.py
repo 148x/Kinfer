@@ -429,7 +429,13 @@ def test_client_auto_attach_sync_and_detach(tmp_path, monkeypatch):
     assert 'existing' in oc_data['providers']
     assert oc_data['providers']['kinfer']['settings']['baseURL'] == 'https://one.trycloudflare.com/v1'
     assert oc_data['providers']['kinfer']['models']['kinfer-Qwen4-35B']['limit']['context'] == 131072
-    assert oc_data['providers']['kinfer']['models']['kinfer-Qwen4-35B']['capabilities']['reasoning'] == {'supported': True}
+    oc_model = oc_data['providers']['kinfer']['models']['kinfer-Qwen4-35B']
+    assert oc_model['capabilities']['reasoning'] == {
+        'supported': True,
+        'toggle': True,
+        'effort': ['low', 'high', 'xhigh'],
+    }
+    assert oc_model['compatibility']['reasoningField'] == 'reasoning_content'
 
     assert cx.name == 'config.toml'
     cx_text = cx.read_text(encoding='utf-8')

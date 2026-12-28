@@ -305,7 +305,14 @@ def _attach_opencode(session):
                     'tools': True,
                     'input': ['text'],
                     'output': ['text'],
-                    'reasoning': {'supported': True},
+                    'reasoning': {
+                        'supported': True,
+                        'toggle': True,
+                        'effort': ['low', 'high', 'xhigh'],
+                    },
+                },
+                'compatibility': {
+                    'reasoningField': 'reasoning_content',
                 },
             },
         },
