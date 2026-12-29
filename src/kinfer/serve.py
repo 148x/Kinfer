@@ -72,6 +72,50 @@ PRESETS = {
         'extra_args': [],
         'env': {},
     },
+    'quality-ornith': {
+        'model': 'llamacpp-ornith-coder-iq3m',
+        'split': 'tensor',
+        'tensor_split': '50,50',
+        'tensor_split_by_ctx': {65536: '50,50', 131072: '50,50', 262144: '50,50'},
+        'spec_type': 'mtp',
+        'draft': 3,
+        'draft_min_p': 0.0,
+        'lookup_ngram': 0,
+        'lookup_draft_tokens': 7,
+        'tp_prompt_partials': 'bf16',
+        'ubatch_by_ctx': {65536: 1024, 131072: 1024, 262144: 512},
+        'kv_by_ctx': {65536: 'int8', 131072: 'int8', 262144: 'int8'},
+        'load_mode': 'none',
+        'lazy_mode': 'off',
+        'flash_attn': 'on',
+        'fit': 'off',
+        'spec_draft_ubatch': 128,
+        'warmup': True,
+        'extra_args': [],
+        'env': {},
+    },
+    'quality-ornith-iq4xs': {
+        'model': 'llamacpp-ornith-coder-iq4xs',
+        'split': 'tensor',
+        'tensor_split': '50,50',
+        'tensor_split_by_ctx': {65536: '50,50', 131072: '50,50', 262144: '50,50'},
+        'spec_type': 'mtp',
+        'draft': 3,
+        'draft_min_p': 0.0,
+        'lookup_ngram': 0,
+        'lookup_draft_tokens': 7,
+        'tp_prompt_partials': 'bf16',
+        'ubatch_by_ctx': {65536: 1024, 131072: 1024, 262144: 512},
+        'kv_by_ctx': {65536: 'int8', 131072: 'int8', 262144: 'int8'},
+        'load_mode': 'none',
+        'lazy_mode': 'off',
+        'flash_attn': 'on',
+        'fit': 'off',
+        'spec_draft_ubatch': 128,
+        'warmup': True,
+        'extra_args': [],
+        'env': {},
+    },
     'fast': {
         'model': 'ninfer-iq2s',
         'split': 'tensor',
@@ -206,6 +250,13 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
         profile['cors'] = True
     if resolved_ubatch:
         profile['ubatch'] = resolved_ubatch
+    if 'chat_template' in spec:
+        template = spec['chat_template']
+        if template and template != 'embedded':
+            template = str(config_path(template, root))
+        profile['chat_template'] = template
+    if spec.get('override_tensors'):
+        profile['override_tensors'] = list(spec['override_tensors'])
     if resolved_draft > 0:
         profile['draft_min_p'] = resolved_min_p
     if expert_residency:

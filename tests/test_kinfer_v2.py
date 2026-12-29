@@ -133,6 +133,26 @@ def test_llamacpp_server_uses_qwen4_chat_template(tmp_path):
     assert 'qwen4exp.attention.indexer.top_k=int:1024' in tuned_srv.args
 
 
+def test_llamacpp_ornith_uses_embedded_mmproj_and_template(tmp_path):
+    protocol = read_json(config_path('protocol.json'))
+    _, _, profile, _ = resolve(ROOT, preset='quality-ornith', context=65536)
+    mmproj = tmp_path / 'mmproj.gguf'
+    bundle = {'model': tmp_path / 'model.gguf', 'mmproj': mmproj}
+    srv = create_server('llamacpp', tmp_path / 'llama-server', bundle, profile, protocol, tmp_path / 'out')
+    assert srv.args[srv.args.index('--mmproj') + 1] == str(mmproj)
+    template = Path(srv.args[srv.args.index('--chat-template-file') + 1])
+    assert template.name == 'ornith-chat-template.jinja'
+    assert template.is_file() and '<|vision_start|>' in template.read_text(encoding='utf-8')
+    assert '--override-tensor' not in srv.args
+    assert srv.args[srv.args.index('--reasoning-budget') + 1] == '12288'
+    assert srv.args[srv.args.index('--spec-type') + 1] == 'draft-mtp'
+    _, _, single_profile, _ = resolve(ROOT, preset='quality-ornith', context=65536, devices='0')
+    single_srv = create_server('llamacpp', tmp_path / 'llama-server', bundle, single_profile, protocol,
+                               tmp_path / 'out')
+    assert single_srv.args[single_srv.args.index('--split-mode') + 1] == 'none'
+    assert '--tensor-split' not in single_srv.args
+
+
 def test_vision_png_is_valid_384x256():
     png = make_vision_test_png()
     assert png.startswith(b'\x89PNG\r\n\x1a\n')
@@ -176,6 +196,16 @@ def test_serve_presets_and_helpers():
     assert swift_spec['model']['file'] == 'Swift-Qwen4-35B-A3B-IQ4_XS-ninfer-v3.ninfer'
     assert swift_prof['spec_type'] == 'mtp' and swift_prof['draft'] == 2
     assert swift_prof['vision'] is True and swift_prof['kv'] == 'rk8v4'
+
+    ornith_engine, ornith_spec, ornith_prof, _ = resolve(ROOT, preset='quality-ornith', context=65536)
+    assert ornith_engine == 'llamacpp'
+    assert ornith_spec['model']['file'].endswith('IQ3_M.gguf')
+    assert ornith_spec['mmproj']['file'].startswith('mmproj-')
+    assert ornith_prof['vision'] is True and ornith_prof['spec_type'] == 'mtp'
+    assert ornith_prof['llama_args'][-2:] == ['--reasoning-budget', '12288']
+    assert Path(ornith_prof['chat_template']).is_file()
+    _, iq4_spec, _, _ = resolve(ROOT, preset='quality-ornith-iq4xs', context=131072)
+    assert iq4_spec['model']['file'].endswith('IQ4_XS.gguf')
 
     _, _, prof_mtp, _ = resolve(ROOT, preset='quality', spec_type='mtp', draft=2, draft_min_p=0.5,
                                 tensor_split='45,55', lookup_ngram=8, lookup_draft_tokens=5,
@@ -300,6 +330,13 @@ def test_interactive_launcher_platform_profiles(monkeypatch, tmp_path):
     a100_argv = interactive.colab_serve_argv(ROOT, 'quality-swift', 65536, gpu_stdout=a100)
     assert '--expert-residency' not in a100_argv and '--ngram-residency' not in a100_argv
     assert '--no-prefix-reuse' not in a100_argv
+    ornith_argv = interactive.colab_serve_argv(ROOT, 'quality-ornith', 65536, gpu_stdout=t4)
+    assert '--moe-cache-fit' in ornith_argv
+    assert '--no-mmproj-offload' in ornith_argv
+    assert ornith_argv[ornith_argv.index('--devices') + 1] == '0'
+    assert '--dataset' not in ornith_argv
+    with pytest.raises(RuntimeError, match='headroom'):
+        interactive.colab_serve_argv(ROOT, 'quality-ornith-iq4xs', 65536, gpu_stdout=t4)
     with pytest.raises(RuntimeError, match='NInfer preset'):
         interactive.colab_serve_argv(ROOT, 'quality', 65536, gpu_stdout=t4)
     with pytest.raises(RuntimeError, match='No GPU detected'):

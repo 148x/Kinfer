@@ -83,6 +83,18 @@ def colab_serve_argv(repo, preset, context, served_model_name=DEFAULT_SERVED_MOD
             '--expert-residency', 'host', '--ngram-residency', 'disk',
             '--no-prefix-reuse', '--media-cache-mib', '0', '--media-live-mib', '512',
         ]
+    elif engine == 'llamacpp':
+        if vram_mib and max(vram_mib) - minimum_mib < 2048:
+            raise RuntimeError(
+                f"GPU has {max(vram_mib)} MiB VRAM; preset {preset!r} needs about {minimum_mib} MiB "
+                "plus 2048 MiB headroom for KV cache and compute buffers. "
+                "Use quality-ornith (IQ3_M) on a free T4, or Colab Pro."
+            )
+        # Let llama.cpp size the GPU MoE cache and keep overflow experts in host RAM first.
+        argv += ['--llama-arg', '--moe-cache-fit']
+        if spec.get('mmproj') and vram_mib and max(vram_mib) - minimum_mib < 5120:
+            # Keep the vision projector on the CPU when VRAM headroom is tight.
+            argv += ['--llama-arg', '--no-mmproj-offload']
     return argv
 
 

@@ -250,6 +250,55 @@
     "llama_args": [
       "--reasoning-format",
       "deepseek"
+    ],
+    "override_tensors": [
+      "per_layer_token_embd\\.weight=CPU"
+    ]
+  },
+  "llamacpp-ornith-coder-iq3m": {
+    "engine": "llamacpp",
+    "repo": "ManniX-ITA/Ornith-1.5-27B-A3B-Coder-MTP-GGUF",
+    "revision": "790ebc0201a44e08a05ec7ecaf823eff5038e35e",
+    "model": {
+      "file": "Ornith-1.5-27B-A3B-Coder-IQ3_M.gguf",
+      "size": 11742146080,
+      "sha256": "e6ee6c6badf7f05131766289ec8b8ad608228ef55af13d60e330d42fe73fe9e6"
+    },
+    "mmproj": {
+      "file": "mmproj-Ornith-1.5-27B-A3B-Coder-F16.gguf",
+      "size": 899283072,
+      "sha256": "8d81165570ee7a91de44538d3076335915daa2f86e371cacb03b59c0b887e9f0"
+    },
+    "vision_bundled": true,
+    "chat_template": "ornith-chat-template.jinja",
+    "llama_args": [
+      "--reasoning-format",
+      "deepseek",
+      "--reasoning-budget",
+      "12288"
+    ]
+  },
+  "llamacpp-ornith-coder-iq4xs": {
+    "engine": "llamacpp",
+    "repo": "ManniX-ITA/Ornith-1.5-27B-A3B-Coder-MTP-GGUF",
+    "revision": "790ebc0201a44e08a05ec7ecaf823eff5038e35e",
+    "model": {
+      "file": "Ornith-1.5-27B-A3B-Coder-IQ4_XS.gguf",
+      "size": 14222050848,
+      "sha256": "e75c5925cfcf136255f33c4ce44a263ed476eac526d0f56662a7a1c62a249dd3"
+    },
+    "mmproj": {
+      "file": "mmproj-Ornith-1.5-27B-A3B-Coder-F16.gguf",
+      "size": 899283072,
+      "sha256": "8d81165570ee7a91de44538d3076335915daa2f86e371cacb03b59c0b887e9f0"
+    },
+    "vision_bundled": true,
+    "chat_template": "ornith-chat-template.jinja",
+    "llama_args": [
+      "--reasoning-format",
+      "deepseek",
+      "--reasoning-budget",
+      "12288"
     ]
   }
 }

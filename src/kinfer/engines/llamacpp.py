@@ -160,6 +160,10 @@ class LlamaServer(BaseServer):
         port = int(profile.get('port', 8080)) or 8080
         probe_host = '127.0.0.1' if host in ('0.0.0.0', '::', '') else host
         self.base = f'http://{probe_host}:{port}'
+        split = str(profile.get('split_mode') or profile.get('split') or 'layer')
+        if split == 'single':
+            split = 'none'
+        tensor_split = str(profile.get('tensor_split', '50,50'))
         args = [
             str(self.binary),
             '--model', str(bundle['model']),
@@ -169,15 +173,23 @@ class LlamaServer(BaseServer):
             '--ctx-size', str(self.context_tokens),
             '--parallel', '1',
             '--gpu-layers', '99',
-            '--split-mode', str(profile.get('split_mode') or profile.get('split') or 'layer'),
-            '--tensor-split', str(profile.get('tensor_split', '50,50')),
-            '--override-tensor', r'per_layer_token_embd\.weight=CPU',
+            '--split-mode', split,
             '--flash-attn', str(profile.get('flash_attn', 'on')),
             '--fit', str(profile.get('fit', 'off')),
             '--jinja',
-            '--chat-template-file', str(QWEN4_CHAT_TEMPLATE),
             '--no-webui',
         ]
+        if split != 'none' and tensor_split.lower() != 'auto':
+            args += ['--tensor-split', tensor_split]
+        for override in profile.get('override_tensors', []):
+            args += ['--override-tensor', str(override)]
+        chat_template = profile.get('chat_template', 'qwen4')
+        if chat_template == 'qwen4':
+            args += ['--chat-template-file', str(QWEN4_CHAT_TEMPLATE)]
+        elif chat_template and chat_template != 'embedded':
+            args += ['--chat-template-file', str(Path(chat_template))]
+        if profile.get('vision') and bundle.get('mmproj'):
+            args += ['--mmproj', str(bundle['mmproj'])]
         cache_reuse = 256 if profile.get('prefix_reuse', True) else 0
         args += ['--cache-reuse', str(cache_reuse)]
         args += self._load_mode_args(profile)
