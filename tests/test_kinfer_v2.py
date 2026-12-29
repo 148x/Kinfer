@@ -331,8 +331,8 @@ def test_interactive_launcher_platform_profiles(monkeypatch, tmp_path):
     assert '--expert-residency' not in a100_argv and '--ngram-residency' not in a100_argv
     assert '--no-prefix-reuse' not in a100_argv
     ornith_argv = interactive.colab_serve_argv(ROOT, 'quality-ornith', 65536, gpu_stdout=t4)
-    assert '--moe-cache-fit' in ornith_argv
-    assert '--no-mmproj-offload' in ornith_argv
+    assert '--llama-arg=--moe-cache-fit' in ornith_argv
+    assert '--llama-arg=--no-mmproj-offload' in ornith_argv
     assert ornith_argv[ornith_argv.index('--devices') + 1] == '0'
     assert '--dataset' not in ornith_argv
     with pytest.raises(RuntimeError, match='headroom'):

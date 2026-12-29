@@ -91,10 +91,10 @@ def colab_serve_argv(repo, preset, context, served_model_name=DEFAULT_SERVED_MOD
                 "Use quality-ornith (IQ3_M) on a free T4, or Colab Pro."
             )
         # Let llama.cpp size the GPU MoE cache and keep overflow experts in host RAM first.
-        argv += ['--llama-arg', '--moe-cache-fit']
+        argv += ['--llama-arg=--moe-cache-fit']
         if spec.get('mmproj') and vram_mib and max(vram_mib) - minimum_mib < 5120:
             # Keep the vision projector on the CPU when VRAM headroom is tight.
-            argv += ['--llama-arg', '--no-mmproj-offload']
+            argv += ['--llama-arg=--no-mmproj-offload']
     return argv
 
 
