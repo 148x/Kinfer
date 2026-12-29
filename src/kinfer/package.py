@@ -134,7 +134,7 @@ def _interactive_cell_code(platform, preset, context,
         raise ValueError(f'Unknown notebook platform: {platform}')
     if platform == 'colab':
         platform_label = 'Google Colab'
-        platform_note = '# GPU: A100 40GB recommended; L4 24GB works at 64K; free T4 uses disk expert offload.'
+        platform_note = '# GPU: A100 40GB recommended; L4 24GB works at 64K; free T4 fills VRAM and host RAM, then spills experts to disk.'
     else:
         platform_label = 'Kaggle'
         platform_note = '# Kaggle: GPU T4 x2 and Internet on; the serving dataset mounts or downloads automatically.'
@@ -208,7 +208,7 @@ def package_notebook(root=None, destination='kinfer-manual.ipynb', preset='quali
         markdown = f'''# Kinfer manual server for Google Colab ({preset})
 
 1. Open <https://colab.research.google.com/> and import this notebook.
-2. Set **Runtime -> Change runtime type -> GPU**. Use **A100 40GB** (recommended) or **L4 24GB** with `64K` context. Free `T4` (`16 GB`) enables disk expert offload automatically (slower). TPU is not supported.
+2. Set **Runtime -> Change runtime type -> GPU**. Use **A100 40GB** (recommended) or **L4 24GB** with `64K` context. Free `T4` (`16 GB`) fills GPU VRAM and host RAM first, then spills overflow experts to disk automatically (slower). TPU is not supported.
 3. Click **Run All**. Wait until the output prints `COPY THIS COMMAND INTO YOUR LOCAL TERMINAL`.
 4. Copy that `kinfer attach ...` command into your local terminal. It saves the live session and syncs OpenCode.
 5. Keep this Colab tab open while using the model. The model downloads fresh each runtime because `/tmp` resets.

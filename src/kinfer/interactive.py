@@ -72,14 +72,15 @@ def colab_serve_argv(repo, preset, context, served_model_name=DEFAULT_SERVED_MOD
         )
     if small_gpu:
         print(
-            f'VRAM {max(vram_mib)} MiB < model {minimum_mib} MiB: routing MoE experts through disk. '
+            f'VRAM {max(vram_mib)} MiB < model {minimum_mib} MiB: filling GPU VRAM and host RAM '
+            'before falling back to disk for MoE experts. '
             'This works on a free T4 but decodes much slower than Kaggle T4 x2.',
             flush=True,
         )
     argv = _base_serve_argv(repo, preset, context, served_model_name, max_hours, 'colab', '0')
     if small_gpu:
         argv += [
-            '--expert-residency', 'disk', '--ngram-residency', 'disk',
+            '--expert-residency', 'host', '--ngram-residency', 'disk',
             '--no-prefix-reuse', '--media-cache-mib', '0', '--media-live-mib', '512',
         ]
     return argv

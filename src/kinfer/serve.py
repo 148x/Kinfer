@@ -617,7 +617,7 @@ def main(*, kaggle=False):
     p.add_argument('--no-vision', action='store_true')
     p.add_argument('--devices', default='0,1', help='CUDA devices, e.g. 0,1 on Kaggle T4 x2 or 0 on Colab')
     p.add_argument('--expert-residency', choices=['device', 'host', 'disk'],
-                   help='MoE expert placement; use disk on a GPU smaller than the model (e.g. Colab T4)')
+                   help='MoE expert placement; use host on a GPU smaller than the model (e.g. Colab T4) to fill VRAM and host RAM before disk')
     p.add_argument('--expert-cache-mib', type=int, help='GPU expert cache size for host/disk residency')
     p.add_argument('--ngram-residency', choices=['ram', 'disk'],
                    help='n-gram table in host RAM (default) or read from its file')

@@ -289,7 +289,7 @@ def test_interactive_launcher_platform_profiles(monkeypatch, tmp_path):
     t4 = 'Tesla T4, 15360 MiB\n'
     swift_argv = interactive.colab_serve_argv(ROOT, 'quality-swift', 65536, gpu_stdout=t4)
     assert swift_argv[swift_argv.index('--devices') + 1] == '0'
-    assert swift_argv[swift_argv.index('--expert-residency') + 1] == 'disk'
+    assert swift_argv[swift_argv.index('--expert-residency') + 1] == 'host'
     assert swift_argv[swift_argv.index('--ngram-residency') + 1] == 'disk'
     assert '--no-prefix-reuse' in swift_argv
     assert swift_argv[swift_argv.index('--media-cache-mib') + 1] == '0'
@@ -326,7 +326,7 @@ def test_colab_notebook_and_single_gpu_profile(tmp_path, monkeypatch):
     assert "KINFER_PRESET = 'quality-swift'" in code
     assert 'KINFER_CONTEXT = 65536' in code
     assert "'-m', 'kinfer.interactive'" in code
-    assert 'A100 40GB' in code and 'disk expert offload' in code
+    assert 'A100 40GB' in code and 'spills experts to disk' in code
     compile(code, 'colab-cell.py', 'exec')
 
     info = package_notebook(ROOT, destination=tmp_path / 'colab.ipynb',

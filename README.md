@@ -85,9 +85,9 @@ kinfer notebook --platform colab --preset quality-swift --context 65536 --print-
 kinfer notebook --platform kaggle --preset quality-ninfer --context 131072 --print-code
 ```
 
-These generated Kaggle and Colab cells are permanent bootstrap cells. Each run pulls the latest `kinfer.interactive` launcher from GitHub and delegates GPU detection, disk offload, dataset mounting, stale-process cleanup, and server startup to it. Keep the same cell; edit only `KINFER_PRESET` or `KINFER_CONTEXT` if you want another configuration.
+These generated Kaggle and Colab cells are permanent bootstrap cells. Each run pulls the latest `kinfer.interactive` launcher from GitHub and delegates GPU detection, host-RAM/disk expert placement, dataset mounting, stale-process cleanup, and server startup to it. Keep the same cell; edit only `KINFER_PRESET` or `KINFER_CONTEXT` if you want another configuration.
 
-Import the notebook at <https://colab.research.google.com/>, choose **Runtime -> Change runtime type -> GPU**, then **Run All**. On Colab **A100 40GB** or **L4 24GB**, `quality-swift` fits on the GPU. On free **T4 16GB**, the generated cell automatically enables NInfer disk expert offload (`--expert-residency disk --ngram-residency disk`) so the `20.15 GiB` model can run from disk; expect much lower throughput and no Kaggle dual-T4 speed. The cell prints the same `kinfer attach ...` command for your local terminal.
+Import the notebook at <https://colab.research.google.com/>, choose **Runtime -> Change runtime type -> GPU**, then **Run All**. On Colab **A100 40GB** or **L4 24GB**, `quality-swift` fits on the GPU. On free **T4 16GB**, the generated cell enables NInfer host expert placement (`--expert-residency host --ngram-residency disk`) so GPU VRAM and host RAM fill first, then overflow experts read from disk; expect much lower throughput and no Kaggle dual-T4 speed. The cell prints the same `kinfer attach ...` command for your local terminal.
 
 Active connection details (`base_url`, `api_key`, `model = "kinfer-Qwen4-35B"`) are saved in `~/.config/kinfer/session.json` (`chmod 600`). Run `kinfer connect custom` (or **Connect client -> Custom client**) to view Base URL, API key, model name, and shell-escaped Bash/PowerShell env snippets.
 
