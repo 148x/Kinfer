@@ -123,166 +123,75 @@ main(kaggle=True)
     return metadata
 
 
+def _interactive_cell_code(platform, preset, context,
+                           served_model_name=DEFAULT_SERVED_MODEL_NAME, max_hours=0.0,
+                           clone_url='https://github.com/148x/Kinfer.git'):
+    enforce_context(context)
+    from .serve import PRESETS as SERVE_PRESETS
+    if preset not in SERVE_PRESETS:
+        raise ValueError(f'Unknown serve preset: {preset}')
+    if platform not in ('kaggle', 'colab'):
+        raise ValueError(f'Unknown notebook platform: {platform}')
+    if platform == 'colab':
+        platform_label = 'Google Colab'
+        platform_note = '# GPU: A100 40GB recommended; L4 24GB works at 64K; free T4 uses disk expert offload.'
+    else:
+        platform_label = 'Kaggle'
+        platform_note = '# Kaggle: GPU T4 x2 and Internet on; the serving dataset mounts or downloads automatically.'
+    return f'''# Kinfer permanent interactive server bootstrap for {platform_label}.
+{platform_note}
+# This cell pulls the latest Kinfer launcher on every run, so it never needs to be replaced.
+# Edit only the variables below if you want another preset or context length.
+import os, pathlib, shutil, subprocess, sys
+
+KINFER_PLATFORM = {platform!r}
+KINFER_PRESET = {preset!r}
+KINFER_CONTEXT = {int(context)}
+KINFER_MAX_HOURS = {float(max_hours)}
+KINFER_CLONE_URL = {clone_url!r}
+
+ROOT = pathlib.Path('/tmp/kinfer-source')
+if not (ROOT / 'src/kinfer/interactive.py').is_file():
+    shutil.rmtree(ROOT, ignore_errors=True)
+    subprocess.run(['git', 'clone', '--depth', '1', KINFER_CLONE_URL, str(ROOT)], check=True)
+else:
+    updated = subprocess.run(['git', '-C', str(ROOT), 'pull', '--ff-only'])
+    if updated.returncode != 0:
+        shutil.rmtree(ROOT, ignore_errors=True)
+        subprocess.run(['git', 'clone', '--depth', '1', KINFER_CLONE_URL, str(ROOT)], check=True)
+
+env = os.environ.copy()
+env['PYTHONPATH'] = str(ROOT / 'src') + ((os.pathsep + env['PYTHONPATH']) if env.get('PYTHONPATH') else '')
+COMMAND = [
+    sys.executable, '-m', 'kinfer.interactive',
+    '--platform', KINFER_PLATFORM,
+    '--preset', KINFER_PRESET,
+    '--context', str(KINFER_CONTEXT),
+    '--served-model-name', {served_model_name!r},
+]
+if KINFER_MAX_HOURS > 0:
+    COMMAND += ['--max-hours', str(KINFER_MAX_HOURS)]
+try:
+    status = subprocess.call(COMMAND, env=env)
+except KeyboardInterrupt:
+    status = 130
+if status:
+    raise RuntimeError(f'Kinfer interactive server exited with status {{status}}')
+'''
+
+
 def manual_notebook_code(root=None, preset='quality', context=131072,
                          served_model_name=DEFAULT_SERVED_MODEL_NAME, max_hours=0.0,
                          clone_url='https://github.com/148x/Kinfer.git'):
-    """Return a paste-ready Kaggle notebook cell that serves interactively and prints `kinfer attach`."""
-    enforce_context(context)
-    protocol = read_json(config_path('protocol.json', root))
-    from .serve import PRESETS as SERVE_PRESETS
-    models = read_json(config_path('models.json', root))
-    preset_model = (SERVE_PRESETS.get(preset) or {}).get('model')
-    if not preset_model or preset_model not in models:
-        raise ValueError(f'Unknown serve preset: {preset}')
-    spec = models[preset_model]
-    engine = spec.get('engine', 'ninfer')
-    dataset_ref = protocol.get('serve_dataset') if engine == 'ninfer' else spec.get('kaggle_dataset')
-    if spec.get('dataset_bundled') is False:
-        dataset_ref = None
-    dataset_slug = '/'.join(str(dataset_ref).split('/')[:2]) if dataset_ref else ''
-    serve_argv = [
-        'kinfer.serve', '--root', '/tmp/kinfer-source', '--preset', preset,
-        '--context', str(int(context)), '--served-model-name', served_model_name,
-        '--host', '127.0.0.1', '--port', '0', '--tunnel',
-        '--scratch', '/tmp/kinfer-serve', '--output', '/kaggle/working/kinfer-serve-out',
-    ]
-    if max_hours and float(max_hours) > 0:
-        serve_argv += ['--max-hours', str(float(max_hours))]
-    if dataset_ref:
-        serve_argv += ['--dataset']
-    return f'''# Kinfer manual interactive server for Kaggle notebook editor.
-# GPU: T4 x2 · Internet: On · Add Input dataset: {dataset_slug or 'none'}
-import os, pathlib, shutil, subprocess, sys
-
-DATASET = {dataset_slug!r}
-if not pathlib.Path('/kaggle/input').exists():
-    raise RuntimeError('Open this notebook in Kaggle editor with GPU T4 x2 and Internet enabled.')
-if DATASET:
-    owner, slug = DATASET.split('/')[:2]
-    mount_ok = (
-        (pathlib.Path('/kaggle/input/datasets') / owner / slug).is_dir()
-        or (pathlib.Path('/kaggle/input') / slug).is_dir()
-    )
-    if not mount_ok:
-        try:
-            import kagglehub
-        except ImportError:
-            subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'kagglehub'], check=True)
-            import kagglehub
-        print(f'Dataset not mounted; downloading {{DATASET}} via kagglehub...', flush=True)
-        try:
-            dataset_root = pathlib.Path(kagglehub.dataset_download(DATASET))
-        except Exception as exc:
-            raise RuntimeError(f'Could not download dataset {{DATASET}}: {{exc}}') from exc
-        os.environ['KINFER_DATASET_ROOT'] = str(dataset_root)
-        os.environ['KINFER_DATASET_REF'] = DATASET
-        print(f'Using downloaded dataset at {{dataset_root}}', flush=True)
-
-root = pathlib.Path('/tmp/kinfer-source')
-if not (root / 'src/kinfer/serve.py').is_file():
-    shutil.rmtree(root, ignore_errors=True)
-    subprocess.run(['git', 'clone', '--depth', '1', {clone_url!r}, str(root)], check=True)
-else:
-    subprocess.run(['git', '-C', str(root), 'pull', '--ff-only'], check=True)
-
-out = pathlib.Path('/kaggle/working/kinfer-serve-out')
-out.mkdir(parents=True, exist_ok=True)
-# Clear stale child processes from an earlier cell run so the new server can bind and use GPU.
-import time
-for stale in ('llama-server', 'cloudflared'):
-    subprocess.run(['pkill', '-f', stale], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-time.sleep(1)
-os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
-os.environ['TOKENIZERS_PARALLELISM'] = 'false'
-os.environ.pop('KINFER_API_KEY', None)
-sys.path.insert(0, str(root / 'src'))
-sys.argv = {serve_argv!r}
-from kinfer.serve import main
-main(kaggle=True)
-'''
+    """Return a paste-ready permanent Kaggle notebook cell that serves interactively."""
+    return _interactive_cell_code('kaggle', preset, context, served_model_name, max_hours, clone_url)
 
 
 def colab_notebook_code(root=None, preset='quality', context=65536,
                         served_model_name=DEFAULT_SERVED_MODEL_NAME, max_hours=0.0,
                         clone_url='https://github.com/148x/Kinfer.git'):
-    """Return a paste-ready Google Colab cell that serves on GPU 0 and prints `kinfer attach`."""
-    enforce_context(context)
-    from .serve import PRESETS as SERVE_PRESETS
-    models = read_json(config_path('models.json', root))
-    preset_model = (SERVE_PRESETS.get(preset) or {}).get('model')
-    if not preset_model or preset_model not in models:
-        raise ValueError(f'Unknown serve preset: {preset}')
-    spec = models[preset_model]
-    engine = spec.get('engine', 'ninfer')
-    serve_argv = [
-        'kinfer.serve', '--root', '/tmp/kinfer-source', '--preset', preset,
-        '--context', str(int(context)), '--served-model-name', served_model_name,
-        '--host', '127.0.0.1', '--port', '0', '--devices', '0', '--tunnel',
-        '--scratch', '/tmp/kinfer-serve', '--output', '/content/kinfer-serve-out',
-    ]
-    if max_hours and float(max_hours) > 0:
-        serve_argv += ['--max-hours', str(float(max_hours))]
-    minimum_mib = int((spec.get('model', {}).get('size') or 0) / (1024 ** 2))
-    return f'''# Kinfer manual interactive server for Google Colab.
-# GPU: A100 40GB recommended; L4 24GB works at 64K context; free T4 16GB uses disk expert offload.
-import os, pathlib, re, shutil, subprocess, sys, time
-
-gpu = subprocess.run(
-    ['nvidia-smi', '--query-gpu=name,memory.total', '--format=csv,noheader'],
-    capture_output=True, text=True,
-)
-gpu_lines = [line.strip() for line in gpu.stdout.splitlines() if line.strip()]
-if gpu.returncode != 0 or not gpu_lines:
-    raise RuntimeError('No GPU detected. In Colab choose Runtime -> Change runtime type -> GPU.')
-print('GPU:', '; '.join(gpu_lines), flush=True)
-vram_mib = [int(value) for value in re.findall(r'(\\d+)\\s*MiB', gpu.stdout)]
-minimum_mib = {minimum_mib}
-engine = {engine!r}
-small_gpu = bool(vram_mib) and max(vram_mib) < minimum_mib
-if small_gpu and engine != 'ninfer':
-    raise RuntimeError(
-        f"GPU has {{max(vram_mib)}} MiB VRAM; preset {preset!r} needs about {{minimum_mib}} MiB. "
-        "Use Colab Pro A100 40GB or L4 24GB, or choose an NInfer preset."
-    )
-if small_gpu:
-    print(
-        f'VRAM {{max(vram_mib)}} MiB < model {{minimum_mib}} MiB: routing MoE experts through disk. '
-        'This works on a free T4 but decodes much slower than Kaggle T4 x2.',
-        flush=True,
-    )
-
-root = pathlib.Path('/tmp/kinfer-source')
-if not (root / 'src/kinfer/serve.py').is_file():
-    shutil.rmtree(root, ignore_errors=True)
-    subprocess.run(['git', 'clone', '--depth', '1', {clone_url!r}, str(root)], check=True)
-else:
-    subprocess.run(['git', '-C', str(root), 'pull', '--ff-only'], check=True)
-
-out = pathlib.Path('/content/kinfer-serve-out')
-out.mkdir(parents=True, exist_ok=True)
-# Clear stale child processes from an earlier cell run so the new server can bind and use GPU.
-for stale in ('ninfer-serve', 'llama-server', 'cloudflared'):
-    subprocess.run(['pkill', '-f', stale], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-time.sleep(1)
-os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
-os.environ['HF_HUB_DOWNLOAD_TIMEOUT'] = '60'
-os.environ['TOKENIZERS_PARALLELISM'] = 'false'
-os.environ.pop('KINFER_API_KEY', None)
-sys.path.insert(0, str(root / 'src'))
-for module_name in [name for name in sys.modules if name == 'kinfer' or name.startswith('kinfer.')]:
-    del sys.modules[module_name]
-import importlib
-importlib.invalidate_caches()
-sys.path_importer_cache.pop(str(root / 'src'), None)
-sys.argv = {serve_argv!r}
-if small_gpu:
-    sys.argv += [
-        '--expert-residency', 'disk', '--ngram-residency', 'disk',
-        '--no-prefix-reuse', '--media-cache-mib', '0', '--media-live-mib', '512',
-    ]
-from kinfer.serve import main
-main(kaggle=True)
-'''
+    """Return a paste-ready permanent Google Colab cell that serves on GPU 0."""
+    return _interactive_cell_code('colab', preset, context, served_model_name, max_hours, clone_url)
 
 
 def package_notebook(root=None, destination='kinfer-manual.ipynb', preset='quality',

@@ -82,7 +82,10 @@ Colab is CUDA-only; TPU runtimes (`v5e-1`) are not supported by the NInfer CUDA 
 ```sh
 kinfer notebook --platform colab --preset quality-swift --context 65536
 kinfer notebook --platform colab --preset quality-swift --context 65536 --print-code
+kinfer notebook --platform kaggle --preset quality-ninfer --context 131072 --print-code
 ```
+
+These generated Kaggle and Colab cells are permanent bootstrap cells. Each run pulls the latest `kinfer.interactive` launcher from GitHub and delegates GPU detection, disk offload, dataset mounting, stale-process cleanup, and server startup to it. Keep the same cell; edit only `KINFER_PRESET` or `KINFER_CONTEXT` if you want another configuration.
 
 Import the notebook at <https://colab.research.google.com/>, choose **Runtime -> Change runtime type -> GPU**, then **Run All**. On Colab **A100 40GB** or **L4 24GB**, `quality-swift` fits on the GPU. On free **T4 16GB**, the generated cell automatically enables NInfer disk expert offload (`--expert-residency disk --ngram-residency disk`) so the `20.15 GiB` model can run from disk; expect much lower throughput and no Kaggle dual-T4 speed. The cell prints the same `kinfer attach ...` command for your local terminal.
 

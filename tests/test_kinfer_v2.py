@@ -260,15 +260,13 @@ def test_manual_kaggle_notebook_packages_interactive_cell(tmp_path, monkeypatch)
     from kinfer.package import manual_notebook_code, package_notebook
 
     code = manual_notebook_code(ROOT, preset='quality', context=131072)
-    assert "main(kaggle=True)" in code
-    assert "'--tunnel'" in code and "'--dataset'" in code
-    assert "'--port', '0'" in code
-    assert "pkill" in code
-    assert "'quality'" in code and "'131072'" in code
-    assert 'akashwhat/kinfer-qwen4-35b-a3b-re-q4km' in code
-    assert 'KINFER_API_KEY' in code
-    assert 'kagglehub.dataset_download' in code
-    assert 'KINFER_DATASET_ROOT' in code
+    assert "KINFER_PLATFORM = 'kaggle'" in code
+    assert "KINFER_PRESET = 'quality'" in code
+    assert 'KINFER_CONTEXT = 131072' in code
+    assert "'-m', 'kinfer.interactive'" in code
+    assert "git', 'clone'" in code and "pull', '--ff-only'" in code
+    assert 'pycache' not in code and 'kagglehub.dataset_download' not in code
+    compile(code, 'kaggle-cell.py', 'exec')
 
     info = package_notebook(ROOT, destination=tmp_path / 'manual.ipynb',
                             preset='quality', context=131072)
@@ -276,7 +274,7 @@ def test_manual_kaggle_notebook_packages_interactive_cell(tmp_path, monkeypatch)
     assert nb['nbformat'] == 4 and len(nb['cells']) == 2
     assert nb['cells'][0]['cell_type'] == 'markdown'
     assert nb['cells'][1]['cell_type'] == 'code'
-    assert "main(kaggle=True)" in ''.join(nb['cells'][1]['source'])
+    assert 'kinfer.interactive' in ''.join(nb['cells'][1]['source'])
     assert 'akashwhat/kinfer-qwen4-35b-a3b-re-q4km' in ''.join(nb['cells'][0]['source'])
     assert info['dataset'] == 'akashwhat/kinfer-qwen4-35b-a3b-re-q4km'
 
@@ -285,14 +283,49 @@ def test_manual_kaggle_notebook_packages_interactive_cell(tmp_path, monkeypatch)
     assert _mounted_dataset_root('owner/slug') == tmp_path
 
 
+def test_interactive_launcher_platform_profiles(monkeypatch, tmp_path):
+    from kinfer import interactive
+
+    t4 = 'Tesla T4, 15360 MiB\n'
+    swift_argv = interactive.colab_serve_argv(ROOT, 'quality-swift', 65536, gpu_stdout=t4)
+    assert swift_argv[swift_argv.index('--devices') + 1] == '0'
+    assert swift_argv[swift_argv.index('--expert-residency') + 1] == 'disk'
+    assert swift_argv[swift_argv.index('--ngram-residency') + 1] == 'disk'
+    assert '--no-prefix-reuse' in swift_argv
+    assert swift_argv[swift_argv.index('--media-cache-mib') + 1] == '0'
+    assert swift_argv[swift_argv.index('--media-live-mib') + 1] == '512'
+    assert '--dataset' not in swift_argv
+
+    a100 = 'NVIDIA A100-SXM4-40GB, 40960 MiB\n'
+    a100_argv = interactive.colab_serve_argv(ROOT, 'quality-swift', 65536, gpu_stdout=a100)
+    assert '--expert-residency' not in a100_argv and '--ngram-residency' not in a100_argv
+    assert '--no-prefix-reuse' not in a100_argv
+    with pytest.raises(RuntimeError, match='NInfer preset'):
+        interactive.colab_serve_argv(ROOT, 'quality', 65536, gpu_stdout=t4)
+    with pytest.raises(RuntimeError, match='No GPU detected'):
+        interactive.colab_serve_argv(ROOT, 'quality-swift', 65536, gpu_stdout='')
+
+    kaggle_argv, dataset = interactive.kaggle_serve_argv(ROOT, 'quality-ninfer', 131072)
+    assert dataset == 'ekanshkhullar/kinfer-qwen4-35b-a3b-sm75-v1/1'
+    assert '--dataset' in kaggle_argv
+    assert kaggle_argv[kaggle_argv.index('--devices') + 1] == '0,1'
+    swift_kaggle, swift_dataset = interactive.kaggle_serve_argv(ROOT, 'quality-swift', 65536)
+    assert swift_dataset is None and '--dataset' not in swift_kaggle
+
+    monkeypatch.setenv('KINFER_DATASET_ROOT', str(tmp_path))
+    monkeypatch.setenv('KINFER_DATASET_REF', 'owner/slug')
+    assert interactive.ensure_kaggle_dataset('owner/slug') == tmp_path
+    assert interactive.ensure_kaggle_dataset(None) is None
+
+
 def test_colab_notebook_and_single_gpu_profile(tmp_path, monkeypatch):
     from kinfer.package import colab_notebook_code, package_notebook
 
     code = colab_notebook_code(ROOT, preset='quality-swift', context=65536)
-    assert "'--devices', '0'" in code
-    assert "'--tunnel'" in code and "'--dataset'" not in code
-    assert 'expert-residency' in code and 'ngram-residency' in code
-    assert '--no-prefix-reuse' in code and '--media-cache-mib' in code
+    assert "KINFER_PLATFORM = 'colab'" in code
+    assert "KINFER_PRESET = 'quality-swift'" in code
+    assert 'KINFER_CONTEXT = 65536' in code
+    assert "'-m', 'kinfer.interactive'" in code
     assert 'A100 40GB' in code and 'disk expert offload' in code
     compile(code, 'colab-cell.py', 'exec')
 
@@ -300,7 +333,7 @@ def test_colab_notebook_and_single_gpu_profile(tmp_path, monkeypatch):
                             preset='quality-swift', context=65536, platform='colab')
     assert info['platform'] == 'colab' and info['dataset'] is None
     nb = json.loads(Path(info['destination']).read_text(encoding='utf-8'))
-    assert "main(kaggle=True)" in ''.join(nb['cells'][1]['source'])
+    assert 'kinfer.interactive' in ''.join(nb['cells'][1]['source'])
 
     monkeypatch.setattr('kinfer.engines.base.gpu_compute_capabilities', lambda: (8.0,))
     protocol = read_json(config_path('protocol.json'))
