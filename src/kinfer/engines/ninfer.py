@@ -331,6 +331,10 @@ class NinferServer(BaseServer):
             args += ['--expert-residency', str(profile['expert_residency'])]
         if profile.get('expert_cache_mib') is not None:
             args += ['--expert-cache-mib', str(int(profile['expert_cache_mib']))]
+        if profile.get('expert_host_mib') is not None:
+            args += ['--expert-host-mib', str(int(profile['expert_host_mib']))]
+        if profile.get('expert_locked_mib') is not None:
+            args += ['--expert-locked-mib', str(int(profile['expert_locked_mib']))]
         if profile.get('host_cache_mib') is not None:
             args += ['--host-cache-mib', str(int(profile['host_cache_mib']))]
         if profile.get('media_cache_mib') is not None:

@@ -81,6 +81,16 @@ def test_ninfer_server_args_cover_presets_dflash2_and_lookup(tmp_path):
     assert srv.args[srv.args.index('--lookup-ngram') + 1] == '8'
     assert srv.args[srv.args.index('--max-context') + 1] == '131072'
 
+    _, _, host_profile, _ = resolve(
+        ROOT, preset='quality-swift', context=65536, devices='0',
+        expert_residency='host', expert_host_mib=7000, expert_locked_mib=0,
+        ngram_residency='disk',
+    )
+    host_srv = create_server('ninfer', tmp_path / 'ninfer-serve', bundle, host_profile, protocol,
+                             tmp_path / 'out')
+    assert host_srv.args[host_srv.args.index('--expert-host-mib') + 1] == '7000'
+    assert host_srv.args[host_srv.args.index('--expert-locked-mib') + 1] == '0'
+
 
 def test_llamacpp_server_uses_qwen4_chat_template(tmp_path):
     protocol = read_json(config_path('protocol.json'))
@@ -321,6 +331,8 @@ def test_interactive_launcher_platform_profiles(monkeypatch, tmp_path):
     assert swift_argv[swift_argv.index('--devices') + 1] == '0'
     assert swift_argv[swift_argv.index('--expert-residency') + 1] == 'host'
     assert swift_argv[swift_argv.index('--ngram-residency') + 1] == 'disk'
+    assert int(swift_argv[swift_argv.index('--expert-host-mib') + 1]) > 0
+    assert swift_argv[swift_argv.index('--expert-locked-mib') + 1] == '0'
     assert '--no-prefix-reuse' in swift_argv
     assert swift_argv[swift_argv.index('--media-cache-mib') + 1] == '0'
     assert swift_argv[swift_argv.index('--media-live-mib') + 1] == '512'

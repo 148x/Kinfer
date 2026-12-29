@@ -183,7 +183,8 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
             flash_attn=None, fit=None, spec_draft_n_min=None, spec_draft_p_split=None,
             spec_draft_sampling=None, spec_draft_ubatch=None, draft_kv=None,
             qsa_top_k=None, llama_args=None, warmup=True, devices='0,1',
-            expert_residency=None, expert_cache_mib=None, ngram_residency=None,
+            expert_residency=None, expert_cache_mib=None, expert_host_mib=None,
+            expert_locked_mib=None, ngram_residency=None,
             host_cache_mib=None, media_cache_mib=None, media_live_mib=None):
     enforce_context(context)
     if preset not in PRESETS:
@@ -265,6 +266,10 @@ def resolve(root, preset='quality', model_id=None, context=65536, split=None, kv
         profile['expert_residency'] = expert_residency
     if expert_cache_mib is not None:
         profile['expert_cache_mib'] = int(expert_cache_mib)
+    if expert_host_mib is not None:
+        profile['expert_host_mib'] = int(expert_host_mib)
+    if expert_locked_mib is not None:
+        profile['expert_locked_mib'] = int(expert_locked_mib)
     if ngram_residency:
         if ngram_residency not in ('ram', 'disk'):
             raise ValueError(f'Unsupported ngram residency: {ngram_residency}')
@@ -670,6 +675,8 @@ def main(*, kaggle=False):
     p.add_argument('--expert-residency', choices=['device', 'host', 'disk'],
                    help='MoE expert placement; use host on a GPU smaller than the model (e.g. Colab T4) to fill VRAM and host RAM before disk')
     p.add_argument('--expert-cache-mib', type=int, help='GPU expert cache size for host/disk residency')
+    p.add_argument('--expert-host-mib', type=int, help='Pinned host expert memory cap in MiB')
+    p.add_argument('--expert-locked-mib', type=int, help='Locked host expert memory cap in MiB')
     p.add_argument('--ngram-residency', choices=['ram', 'disk'],
                    help='n-gram table in host RAM (default) or read from its file')
     p.add_argument('--host-cache-mib', type=int, help='NInfer host context-cache budget in MiB (default 8192)')
@@ -724,7 +731,8 @@ def main(*, kaggle=False):
         spec_draft_ubatch=args.spec_draft_ubatch, draft_kv=args.draft_kv,
         qsa_top_k=args.qsa_top_k, llama_args=args.llama_arg, warmup=not args.no_warmup,
         devices=args.devices, expert_residency=args.expert_residency,
-        expert_cache_mib=args.expert_cache_mib, ngram_residency=args.ngram_residency,
+        expert_cache_mib=args.expert_cache_mib, expert_host_mib=args.expert_host_mib,
+        expert_locked_mib=args.expert_locked_mib, ngram_residency=args.ngram_residency,
         host_cache_mib=args.host_cache_mib, media_cache_mib=args.media_cache_mib,
         media_live_mib=args.media_live_mib,
     )

@@ -45,6 +45,21 @@ def _base_serve_argv(repo, preset, context, served_model_name, max_hours, platfo
     return argv
 
 
+def _default_host_expert_mib():
+    """Cap pinned host experts to leave host RAM free on small-GPU runtimes."""
+    total_mib = None
+    try:
+        for line in Path('/proc/meminfo').read_text(encoding='utf-8').splitlines():
+            if line.startswith('MemTotal:'):
+                total_mib = int(line.split()[1]) // 1024
+                break
+    except OSError:
+        pass
+    if total_mib:
+        return max(1024, min(8192, total_mib - 5120))
+    return 4096
+
+
 def colab_serve_argv(repo, preset, context, served_model_name=DEFAULT_SERVED_MODEL_NAME,
                      max_hours=0.0, gpu_stdout=None):
     enforce_context(context)
@@ -71,9 +86,10 @@ def colab_serve_argv(repo, preset, context, served_model_name=DEFAULT_SERVED_MOD
             "Use Colab Pro A100 40GB or L4 24GB, or choose an NInfer preset."
         )
     if small_gpu:
+        host_mib = _default_host_expert_mib()
         print(
-            f'VRAM {max(vram_mib)} MiB < model {minimum_mib} MiB: filling GPU VRAM and host RAM '
-            'before falling back to disk for MoE experts. '
+            f'VRAM {max(vram_mib)} MiB < model {minimum_mib} MiB: filling GPU VRAM and '
+            f'{host_mib} MiB pinned host RAM before falling back to disk for MoE experts. '
             'This works on a free T4 but decodes much slower than Kaggle T4 x2.',
             flush=True,
         )
@@ -81,6 +97,7 @@ def colab_serve_argv(repo, preset, context, served_model_name=DEFAULT_SERVED_MOD
     if small_gpu:
         argv += [
             '--expert-residency', 'host', '--ngram-residency', 'disk',
+            '--expert-host-mib', str(host_mib), '--expert-locked-mib', '0',
             '--no-prefix-reuse', '--media-cache-mib', '0', '--media-live-mib', '512',
         ]
     elif engine == 'llamacpp':
