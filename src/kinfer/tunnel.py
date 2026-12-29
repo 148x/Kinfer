@@ -277,15 +277,18 @@ class CloudflareTunnel:
             self.handle = None
 
     def connect(self):
-        for delay in (10, 20, 40, 60, 90, 120, 0):
+        for delay in (5, 10, 20, 40, 90, 120, 0):
             try:
                 self._connect_once()
                 return
-            except RuntimeError as exc:
+            except (RuntimeError, TimeoutError) as exc:
                 self.close()
-                if not delay or 'status 429' not in str(exc):
+                if not delay:
                     raise
-                event('tunnel_rate_limited', retry_seconds=delay)
+                if 'status 429' in str(exc):
+                    event('tunnel_rate_limited', retry_seconds=delay)
+                else:
+                    event('tunnel_connect_retry', retry_seconds=delay, error=str(exc)[-500:])
                 time.sleep(delay)
 
     def _connect_once(self):

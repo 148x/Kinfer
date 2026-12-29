@@ -846,7 +846,19 @@ def test_cloudflare_retry_after_rate_limit(monkeypatch, tmp_path):
     monkeypatch.setattr(instance, '_connect_once', connect)
     monkeypatch.setattr(tunnel.time, 'sleep', delays.append)
     instance.connect()
-    assert delays == [10, 20]
+    assert delays == [5, 10]
+
+    timeout_delays = []
+    timeout_calls = []
+    def connect_timeout():
+        timeout_calls.append(1)
+        if len(timeout_calls) < 2:
+            raise TimeoutError('cloudflared did not publish a URL within 60s')
+    monkeypatch.setattr(instance, '_connect_once', connect_timeout)
+    monkeypatch.setattr(tunnel.time, 'sleep', timeout_delays.append)
+    instance.connect()
+    assert timeout_delays == [5]
+    assert len(timeout_calls) == 2
 
 
 def test_startup_stream_timing_includes_queue_and_ignores_empty_deltas(monkeypatch):
